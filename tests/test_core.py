@@ -1,0 +1,286 @@
+import json
+import shutil
+import subprocess
+import zipfile
+from pathlib import Path
+
+import pytest
+
+from thai_asr_ensemble.adjudicate import apply_choice, build_prompt, export_for_claude, parse_choice
+from thai_asr_ensemble.align import GREEN, RED, YELLOW, align, find_spans, vote
+from thai_asr_ensemble.evaluate import cer, compare
+from thai_asr_ensemble.export import write_all
+from thai_asr_ensemble.normalize import detokenize, normalize_for_vote, tokenize_units
+from thai_asr_ensemble.pipeline import Segment, apply_decisions, combine_segment, review_items
+
+ORDER = ["visai", "openthai", "typhoon"]
+
+
+# ---------- normalize ----------
+
+def test_numbers_and_thai_digits_become_words():
+    assert normalize_for_vote("ปี 2570") == normalize_for_vote("ปี ๒๕๗๐")
+    assert "สองพันห้าร้อยเจ็ดสิบ" in normalize_for_vote("ปี 2,570")
+
+
+def test_mai_yamok_expanded():
+    assert normalize_for_vote("ต่างๆ") == "ต่างต่าง"
+
+
+def test_punctuation_and_case():
+    assert normalize_for_vote("สวัสดีครับ!! Claude Code.") == "สวัสดีครับ claude code"
+
+
+def test_units_and_detokenize():
+    units = tokenize_units(normalize_for_vote("วันนี้ประชุม Claude"))
+    assert units == ["วัน", "นี้", "ประ", "ชุม", "claude"]
+    assert detokenize(units) == "วันนี้ประชุม claude"
+
+
+# ---------- align / vote ----------
+
+def _vote(texts):
+    units = {e: tokenize_units(normalize_for_vote(t)) for e, t in zip(ORDER, texts)}
+    return vote(align(units, ORDER), ORDER)
+
+
+def test_all_agree_is_green():
+    v = _vote(["วันนี้ประชุม"] * 3)
+    assert all(s.level == GREEN for s in v)
+
+
+def test_majority_beats_priority_engine():
+    v = _vote(["วันนี้ประชุมงาน", "วันนี้ประชุมงบ", "วันนี้ประชุมงบ"])
+    assert detokenize([s.winner for s in v if s.winner]) == "วันนี้ประชุมงบ"
+    assert any(s.level == YELLOW for s in v)
+
+
+def test_extra_syllable_from_one_engine_is_dropped():
+    v = _vote(["วันนี้ประชุม", "วันนี้ประชุม", "วันนี้นะประชุม"])
+    assert detokenize([s.winner for s in v if s.winner]) == "วันนี้ประชุม"
+
+
+def test_three_way_disagreement_makes_red_span():
+    v = _vote(["ประชุมเรื่องงบ", "ประชุมเรื่องงาน", "ประชุมเรื่องคน"])
+    assert any(s.level == RED for s in v)
+    spans = find_spans(v, ORDER)
+    assert len(spans) == 1
+    assert set(spans[0].options) == {"งบ", "งาน", "คน"}
+    assert spans[0].left_context.endswith("เรื่อง")
+
+
+# ---------- adjudication ----------
+
+class PickSecond:
+    name = "llm:mock"
+
+    def decide(self, span, glossary):
+        return 2
+
+
+class Unsure:
+    name = "llm:unsure"
+
+    def decide(self, span, glossary):
+        return parse_choice("0", len(span.options))
+
+
+class Broken:
+    name = "llm:broken"
+
+    def decide(self, span, glossary):
+        raise ConnectionError("LM Studio not running")
+
+
+def _seg():
+    return Segment(0, 1.0, 4.5, {"visai": "ประชุมเรื่องงบประมาณ",
+                                  "openthai": "ประชุมเรื่องงานประมาณ",
+                                  "typhoon": "ประชุมเรื่องคนประมาณ"})
+
+
+def test_llm_choice_is_used_and_logged():
+    r = combine_segment(_seg(), ORDER, adjudicator=PickSecond())
+    assert r["text"] == "ประชุมเรื่องงานประมาณ"
+    assert r["spans"][0]["decided_by"] == "llm:mock"
+    assert review_items([r]) == []
+
+
+def test_unsure_llm_leaves_span_for_human():
+    r = combine_segment(_seg(), ORDER, adjudicator=Unsure())
+    assert r["spans"][0]["needs_human"] is True
+    assert len(review_items([r])) == 1
+    assert r["text"] == "ประชุมเรื่องงบประมาณ"  # falls back to priority engine
+
+
+def test_backend_error_does_not_crash():
+    r = combine_segment(_seg(), ORDER, adjudicator=Broken())
+    assert r["spans"][0]["needs_human"] is True
+    assert r["spans"][0]["decided_by"].startswith("error:")
+
+
+def test_parse_choice_rejects_out_of_range():
+    assert parse_choice("คำตอบ: 2", 3) == 2
+    assert parse_choice("5", 3) is None
+    assert parse_choice("ไม่แน่ใจ", 3) is None
+
+
+def test_prompt_lists_options_and_glossary():
+    r = combine_segment(_seg(), ORDER)
+    from thai_asr_ensemble.align import Span
+    sp = Span(**r["spans"][0])
+    prompt = build_prompt(sp, ["งบประมาณ"])
+    assert "1. งบ" in prompt and "3. คน" in prompt and "งบประมาณ" in prompt
+
+
+def test_claude_export_and_apply(tmp_path):
+    results = [combine_segment(_seg(), ORDER)]
+    path = tmp_path / "claude_decisions.json"
+    assert export_for_claude(results, str(path), ["งบประมาณ"]) == 1
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["items"][0]["choice"] = 1
+    assert apply_decisions(results, data) == 1
+    assert results[0]["spans"][0]["decided_by"] == "claude"
+    assert results[0]["text"] == "ประชุมเรื่องงบประมาณ"
+    assert review_items(results) == []
+
+
+# ---------- export ----------
+
+def test_exports(tmp_path):
+    results = [combine_segment(_seg(), ORDER, adjudicator=Unsure()),
+               combine_segment(Segment(1, 5.0, 9.25, {e: "ขอบคุณครับ" for e in ORDER}), ORDER)]
+    paths = write_all(results, str(tmp_path))
+    srt = Path(paths["srt"]).read_text(encoding="utf-8")
+    assert "00:00:01,000 --> 00:00:04,500" in srt and "ขอบคุณครับ" in srt
+    with zipfile.ZipFile(paths["docx"]) as z:
+        xml = z.read("word/document.xml").decode("utf-8")
+    assert "ขอบคุณครับ" in xml and "รายการที่ต้องฟังซ้ำ (1)" in xml
+    assert json.loads(Path(paths["json"]).read_text(encoding="utf-8"))["segments"][1]["slot_levels"]["green"] > 0
+
+
+# ---------- display ----------
+
+def test_display_restores_digits_mai_yamok_and_casing():
+    from thai_asr_ensemble.display import casing_map, pretty
+    casing = casing_map(["ขอซื้อ GPU เพิ่ม", "ขอซื้อ gpu เพิ่ม"])
+    assert pretty("ขอซื้อ gpu เพิ่มสองตัวปีสองพันห้าร้อยเจ็ดสิบ", casing) == \
+        "ขอซื้อ GPU เพิ่มสองตัวปี 2570"
+    assert pretty("โมเดลต่างต่าง") == "โมเดลต่างๆ"
+    assert pretty("ห้ามเข้า") == "ห้ามเข้า"  # not the number five
+
+
+def test_sample_file_end_to_end(tmp_path):
+    from thai_asr_ensemble.__main__ import main
+    sample = Path(__file__).resolve().parents[1] / "examples" / "sample_segments_hyps.json"
+    main(["combine", str(sample), "--out", str(tmp_path), "--claude-export"])
+    segs = json.loads((tmp_path / "transcript.json").read_text(encoding="utf-8"))["segments"]
+    assert segs[0]["text"].endswith("งบประมาณปี 2570")
+    assert "GPU" in segs[1]["text"] and "ต่างๆ" in segs[1]["text"]
+    assert segs[2]["spans"][0]["options"] == ["ครับ", "ค่ะ", "คะ"]
+
+
+# ---------- evaluate ----------
+
+def test_cer_ignores_style_differences():
+    assert cer("ปี 2570 ต่างๆ", "ปีสองพันห้าร้อยเจ็ดสิบ ต่างต่าง") == 0.0
+    assert 0 < cer("ประชุมงบ", "ประชุมงาน") < 1
+    ranked = compare("ประชุมงบ", {"a": "ประชุมงาน", "b": "ประชุมงบ"})
+    assert ranked[0] == ("b", 0.0)
+
+
+# ---------- audio preparation ----------
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
+def test_prepare_cuts_at_pause(tmp_path):
+    from thai_asr_ensemble.vad import prepare
+    src = tmp_path / "in.wav"
+    subprocess.run([
+        "ffmpeg", "-y", "-loglevel", "error",
+        "-f", "lavfi", "-i", "sine=frequency=440:duration=3",
+        "-f", "lavfi", "-i", "anullsrc=r=16000:cl=mono:d=1.5",
+        "-f", "lavfi", "-i", "sine=frequency=660:duration=3",
+        "-filter_complex", "[0][1][2]concat=n=3:v=0:a=1", "-ar", "16000", str(src)],
+        check=True)
+    clips = prepare(str(src), str(tmp_path / "work"))
+    assert len(clips) == 2
+    assert clips[0]["start"] == 0.0
+    assert 4.0 < clips[1]["start"] < 4.6
+    for c in clips:
+        assert Path(c["path"]).stat().st_size > 1000
+
+
+# ---------- engine adapters (fake models, no download) ----------
+
+class _FakeNemo:
+    def __init__(self):
+        self.calls = []
+
+    def transcribe(self, audio, target_lang=None, batch_size=1):
+        self.calls.append((audio, target_lang))
+        return [type("Hyp", (), {"text": "ทํางาน"})() for _ in audio]
+
+
+def test_openthai_passes_arrays_with_language_and_joins_sara_am(tmp_path):
+    sf = pytest.importorskip("soundfile")
+    import numpy as np
+    from thai_asr_ensemble.engines.openthai import OpenThai
+    wav = tmp_path / "a.wav"
+    sf.write(wav, np.zeros(1600, dtype="float32"), 16000)
+    e = OpenThai()
+    e.model = _FakeNemo()
+    assert e.transcribe([str(wav)]) == ["ทำงาน"]
+    audio, lang = e.model.calls[0]
+    assert isinstance(audio[0], np.ndarray) and lang == "th-mix"
+
+
+def test_openthai_edge_registered_and_transcribes(tmp_path):
+    sf = pytest.importorskip("soundfile")
+    import numpy as np
+    from thai_asr_ensemble.engines import get_engine
+    wav = tmp_path / "a.wav"
+    sf.write(wav, np.zeros(1600, dtype="float32"), 16000)
+    e = get_engine("openthai_edge")
+    e.asr = type("Fake", (), {"transcribe": lambda self, x: "ทํา" if len(x) == 1600 else "?"})()
+    assert e.name == "openthai_edge"
+    assert e.transcribe([str(wav)]) == ["ทำ"]
+
+
+def test_visai_loop_detector():
+    from thai_asr_ensemble.engines.visai import has_loop
+    assert has_loop("สวัสดีครับไปกินข้าวกันไปกินข้าวกันไปกินข้าวกัน")      # 4 syllables x 3
+    assert not has_loop("ไปกินข้าวกันไปกินข้าวกัน")                         # only twice
+    assert not has_loop("กินข้าวกินข้าวกินข้าว")                             # piece shorter than 4
+    assert not has_loop("สวัสดีครับวันนี้อากาศดีมากเลยนะครับ")
+
+
+def test_visai_redoes_only_looping_clips_in_ctc_mode():
+    from thai_asr_ensemble.engines.visai import Visai
+    calls = []
+
+    def fake_run(paths, mode):
+        calls.append((list(paths), mode))
+        if mode == "ctc":
+            return ["ไปกินข้าวกัน"]
+        return ["สวัสดีครับ", "ไปกินข้าวกันไปกินข้าวกันไปกินข้าวกันไปกินข้าวกัน"]
+
+    e = Visai()
+    e._run = fake_run
+    assert e.transcribe(["a.wav", "b.wav"]) == ["สวัสดีครับ", "ไปกินข้าวกัน"]
+    assert calls == [(["a.wav", "b.wav"], "decoder"), (["b.wav"], "ctc")]
+
+
+def test_llm_request_turns_off_thinking(monkeypatch):
+    import io
+    import urllib.request
+    from thai_asr_ensemble.adjudicate import OpenAICompatible
+    from thai_asr_ensemble.align import Span
+    sent = {}
+
+    def fake_urlopen(req, timeout):
+        sent.update(json.loads(req.data))
+        return io.BytesIO(json.dumps({"choices": [{"message": {"content": "2"}}]}).encode())
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    span = Span(0, 1, {"a": "คลาวด์", "b": "คราว"}, ["คลาวด์", "คราว"])
+    assert OpenAICompatible("http://x/v1", "m").decide(span, None) == 2
+    assert sent["reasoning_effort"] == "none" and sent["max_tokens"] == 8
