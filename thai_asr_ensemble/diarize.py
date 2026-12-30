@@ -1,4 +1,4 @@
-"""Who spoke when: NVIDIA Nemotron 3 Diarization via NeMo (GPU, up to 8 speakers).
+"""Who spoke when: NVIDIA Nemotron 3 Diarization via transformers (GPU, up to 8 speakers).
 
 Turns cover the whole recording without gaps or overlaps, so a diarization mistake can
 put text under the wrong speaker but can never drop speech from the transcript.
@@ -9,7 +9,7 @@ from __future__ import annotations
 
 MODEL_ID = "nvidia/Nemotron-3-Diarization"
 REVISION = "52a432672732425e4c19765b9fec9b5810e6f4ba"
-FILE = "Nemotron-3-Diarization.nemo"
+FILES = ["*.json", "model.safetensors"]     # the .nemo file needs a newer NeMo than 3.0.0
 
 Turn = tuple[float, float, "str | None"]
 
@@ -18,23 +18,24 @@ def run_model(wav: str) -> list[tuple[float, float, int]]:
     """Raw segments (start, end, speaker index); they may overlap."""
     import gc
 
+    import soundfile as sf
     import torch
-    from huggingface_hub import hf_hub_download
-    from nemo.collections.asr.models import SortformerEncLabelModel
-    path = hf_hub_download(MODEL_ID, FILE, revision=REVISION)
-    model = SortformerEncLabelModel.restore_from(path, map_location="cuda", strict=False).eval()
+    from huggingface_hub import snapshot_download
+    from transformers import AutoModelForAudioFrameClassification, AutoProcessor
+    path = snapshot_download(MODEL_ID, revision=REVISION, allow_patterns=FILES)
+    processor = AutoProcessor.from_pretrained(path)
+    model = AutoModelForAudioFrameClassification.from_pretrained(path).to("cuda").eval()
+    audio, rate = sf.read(wav, dtype="float32")
     try:
-        m = model.sortformer_modules     # the card's offline setting, in 80 ms frames
-        m.spkcache_len, m.fifo_len, m.chunk_len = 264, 40, 340
-        m.chunk_right_context, m.spkcache_update_period = 40, 300
-        model._check_streaming_parameters()
-        out = model.diarize(audio=[wav], batch_size=1)[0]
+        with torch.inference_mode():
+            inputs = processor(audio, sampling_rate=rate).to(model.device, dtype=model.dtype)
+            logits = model(**inputs).logits
+            found = processor.extract_speaker_dict(logits, inputs.attention_mask)[0]
     finally:
         del model
         gc.collect()
         torch.cuda.empty_cache()
-    rows = [s.split() if isinstance(s, str) else list(s) for s in out]
-    return [(float(a), float(b), int(str(k).rsplit("_", 1)[-1])) for a, b, k in rows]
+    return [(float(f["Start"]), float(f["End"]), int(f["Speaker"])) for f in found]
 
 
 def to_turns(segments: list[tuple[float, float, int]], duration: float,
