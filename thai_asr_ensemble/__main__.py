@@ -2,7 +2,7 @@
 
   python -m thai_asr_ensemble run AUDIO --out OUT [--llm-url URL --llm-model NAME]
   python -m thai_asr_ensemble prepare AUDIO --out WORK
-  python -m thai_asr_ensemble transcribe WORK --engines visai,openthai,typhoon
+  python -m thai_asr_ensemble transcribe WORK --engines visai,openthai_offline,pathumma
   python -m thai_asr_ensemble combine WORK/hyps.json --out OUT [--llm-url ... | --claude-export]
   python -m thai_asr_ensemble apply-decisions OUT/transcript.json OUT/claude_decisions.json --out OUT
   python -m thai_asr_ensemble eval REF.txt name=HYP.txt [name=HYP.txt ...]
@@ -40,7 +40,7 @@ def _weights(spec: str | None) -> dict[str, float]:
 
 def cmd_prepare(a) -> None:
     from .vad import prepare
-    clips = prepare(a.audio, a.out, max_len=a.max_len)
+    clips = prepare(a.audio, a.out, speakers=a.speakers, max_len=a.max_len)
     print(f"{len(clips)} clips -> {a.out}/segments.json")
 
 
@@ -59,7 +59,7 @@ def cmd_transcribe(a) -> None:
         hyps[name] = get_engine(name).run(paths)
         hyp_file.write_text(json.dumps(hyps, ensure_ascii=False, indent=2), encoding="utf-8")
     segs = [{"id": c["id"], "start": c["start"], "end": c["end"],
-             "hyps": {e: hyps[e][k] for e in hyps}} for k, c in enumerate(clips)]
+             "speaker": c.get("speaker"), "hyps": {e: hyps[e][k] for e in hyps}} for k, c in enumerate(clips)]
     (work / "segments_hyps.json").write_text(
         json.dumps({"segments": segs}, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"wrote {work / 'segments_hyps.json'}")
@@ -67,8 +67,9 @@ def cmd_transcribe(a) -> None:
 
 def cmd_combine(a) -> None:
     data = json.loads(Path(a.hyps).read_text(encoding="utf-8"))
-    segs = [Segment(s["id"], s["start"], s["end"], s["hyps"]) for s in data["segments"]]
-    order = a.order.split(",") if a.order else DEFAULT_ENGINES
+    segs = [Segment(s["id"], s["start"], s["end"], s["hyps"], s.get("speaker"))
+            for s in data["segments"]]
+    order = a.order.split(",") if a.order else None
     glossary = _read_glossary(a.glossary)
     adj = OpenAICompatible(a.llm_url, a.llm_model) if a.llm_url else None
     results = combine_all(segs, order, _weights(a.weights), adj, glossary)
@@ -100,7 +101,7 @@ def cmd_eval(a) -> None:
 
 def cmd_run(a) -> None:
     work = Path(a.out) / "work"
-    a2 = argparse.Namespace(audio=a.audio, out=str(work), max_len=a.max_len)
+    a2 = argparse.Namespace(audio=a.audio, out=str(work), max_len=a.max_len, speakers=a.speakers)
     cmd_prepare(a2)
     cmd_transcribe(argparse.Namespace(work=str(work), engines=a.engines, force=False))
     cmd_combine(argparse.Namespace(
@@ -117,20 +118,22 @@ def main(argv: list[str] | None = None) -> None:
         sp.add_argument("--glossary", help="text file, one term per line")
         sp.add_argument("--llm-url", help="e.g. http://localhost:1234/v1 (LM Studio)")
         sp.add_argument("--llm-model", default="qwen")
-        sp.add_argument("--weights", help="visai=1,openthai=1,typhoon=1")
+        sp.add_argument("--weights", help="visai=1,openthai_offline=1,pathumma=1")
         sp.add_argument("--claude-export", action="store_true",
                         help="write undecided spans for Claude Code")
         sp.add_argument("--title", default="บทถอดเสียง")
 
     sp = sub.add_parser("prepare"); sp.add_argument("audio"); sp.add_argument("--out", required=True)
-    sp.add_argument("--max-len", type=float, default=28.0); sp.set_defaults(fn=cmd_prepare)
+    sp.add_argument("--max-len", type=float, default=28.0)
+    sp.add_argument("--speakers", action="store_true", help="label who is speaking")
+    sp.set_defaults(fn=cmd_prepare)
 
     sp = sub.add_parser("transcribe"); sp.add_argument("work")
     sp.add_argument("--engines", default=",".join(DEFAULT_ENGINES))
     sp.add_argument("--force", action="store_true"); sp.set_defaults(fn=cmd_transcribe)
 
     sp = sub.add_parser("combine"); sp.add_argument("hyps"); sp.add_argument("--out", required=True)
-    sp.add_argument("--order", help="engine priority for ties, e.g. visai,openthai,typhoon")
+    sp.add_argument("--order", help="engine priority for ties, e.g. visai,openthai_offline,pathumma")
     add_combine_opts(sp); sp.set_defaults(fn=cmd_combine)
 
     sp = sub.add_parser("apply-decisions"); sp.add_argument("results"); sp.add_argument("decisions")
@@ -143,6 +146,7 @@ def main(argv: list[str] | None = None) -> None:
     sp = sub.add_parser("run"); sp.add_argument("audio"); sp.add_argument("--out", required=True)
     sp.add_argument("--engines", default=",".join(DEFAULT_ENGINES))
     sp.add_argument("--max-len", type=float, default=28.0)
+    sp.add_argument("--speakers", action="store_true", help="label who is speaking")
     add_combine_opts(sp); sp.set_defaults(fn=cmd_run)
 
     a = p.parse_args(argv)

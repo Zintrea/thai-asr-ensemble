@@ -209,6 +209,25 @@ def test_prepare_cuts_at_pause(tmp_path):
         assert Path(c["path"]).stat().st_size > 1000
 
 
+def test_long_speech_is_cut_at_the_quietest_point_without_overlap(tmp_path):
+    sf = pytest.importorskip("soundfile")
+    import numpy as np
+    from thai_asr_ensemble.vad import plan_segments, quietest_cut
+    x = np.random.default_rng(0).uniform(-0.5, 0.5, 16000 * 40).astype("float32")
+    x[int(22.0 * 16000):int(22.3 * 16000)] *= 0.05      # a short dip, too loud for silencedetect
+    sf.write(tmp_path / "a.wav", x, 16000)
+    segs = plan_segments([(0.0, 40.0)], duration=40.0, cut_at=quietest_cut(str(tmp_path / "a.wav")))
+    assert len(segs) == 2
+    assert 22.0 < segs[0][1] < 22.3 and segs[1][0] == segs[0][1]
+
+
+def test_padding_stops_halfway_into_a_short_gap():
+    from thai_asr_ensemble.vad import plan_segments
+    segs = plan_segments([(1.0, 20.0), (20.4, 40.0), (45.0, 50.0)], pad=0.3, duration=50.1)
+    assert segs == [(pytest.approx(0.7), pytest.approx(20.2)), (pytest.approx(20.2), pytest.approx(40.3)),
+                    (pytest.approx(44.7), pytest.approx(50.1))]
+
+
 # ---------- engine adapters (fake models, no download) ----------
 
 class _FakeNemo:
@@ -284,3 +303,64 @@ def test_llm_request_turns_off_thinking(monkeypatch):
     span = Span(0, 1, {"a": "คลาวด์", "b": "คราว"}, ["คลาวด์", "คราว"])
     assert OpenAICompatible("http://x/v1", "m").decide(span, None) == 2
     assert sent["reasoning_effort"] == "none" and sent["max_tokens"] == 8
+
+
+def test_new_engines_registered_and_loops_collapsed(tmp_path):
+    from thai_asr_ensemble.engines import get_engine
+    from thai_asr_ensemble.engines.openthai_offline import REVISION
+    e = get_engine("openthai_offline")
+    e.pipe = lambda paths, **kw: [{"text": "ครับ" * 9} for _ in paths]
+    assert e.name == "openthai_offline" and e.revision == REVISION
+    assert e.transcribe(["a.wav"]) == ["ครับครับ"]
+    assert get_engine("pathumma").name == "pathumma"
+
+
+# ---------- speakers ----------
+
+def test_turns_cover_everything_and_skip_interjections():
+    from thai_asr_ensemble.diarize import to_turns
+    segs = [(1.0, 10.0, 3), (4.0, 4.5, 0), (5.0, 8.0, 0), (12.0, 20.0, 0), (19.0, 30.0, 3)]
+    turns = to_turns(segs, 33.0)
+    assert turns == [(0.0, 11.0, "ผู้พูด 1"), (11.0, 19.5, "ผู้พูด 2"), (19.5, 33.0, "ผู้พูด 1")]
+    assert to_turns([], 5.0) == [(0.0, 5.0, None)]
+
+
+def test_clips_never_cross_a_turn():
+    from thai_asr_ensemble.vad import plan_turns
+    segs = plan_turns([(0.0, 11.0, "A"), (11.0, 20.0, "B")], [(1.0, 19.0)], duration=20.0)
+    assert [(s[1] <= 11.0 or s[0] >= 11.0, s[2]) for s in segs] == [(True, "A"), (True, "B")]
+
+
+def test_speaker_reaches_the_exports(tmp_path):
+    r = combine_segment(Segment(0, 0, 2, {"visai": "สวัสดีครับ"}, "ผู้พูด 1"), ["visai"])
+    paths = write_all([r], str(tmp_path))
+    assert "ผู้พูด 1: สวัสดีครับ" in Path(paths["srt"]).read_text(encoding="utf-8")
+    with zipfile.ZipFile(paths["docx"]) as z:
+        assert "ผู้พูด 1" in z.read("word/document.xml").decode("utf-8")
+
+
+# ---------- summary ----------
+
+def test_summary_reads_every_part_then_merges():
+    from thai_asr_ensemble.summarize import FINAL, NOTES, summarize
+    calls = []
+
+    def chat(system, user, model):
+        calls.append((system, user))
+        return f"- note {len(calls)}"
+
+    rs = [{"start": k * 60, "speaker": "ผู้พูด 1", "text": "ก" * 2500} for k in range(5)]
+    assert summarize(rs, "m", "lecture", chat) == "- note 4"
+    assert [c[0] for c in calls] == [NOTES] * 3 + [FINAL["lecture"]]
+    assert sum(c[1].count("ผู้พูด 1: ") for c in calls[:3]) == 5       # nothing dropped
+    assert "[00:04:00]" in calls[2][1] and calls[3][1] == "- note 1\n\n- note 2\n\n- note 3"
+
+
+def test_cut_off_summary_is_an_error(monkeypatch):
+    import io
+    import urllib.request
+    from thai_asr_ensemble.summarize import ollama_chat
+    reply = {"message": {"content": "ครึ่ง"}, "done_reason": "length"}
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: io.BytesIO(json.dumps(reply).encode()))
+    with pytest.raises(RuntimeError):
+        ollama_chat("s", "u", "m")

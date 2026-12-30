@@ -29,6 +29,10 @@ def ts(seconds: float, srt: bool = False) -> str:
     return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}" if srt else f"{h:02d}:{m:02d}:{s:02d}"
 
 
+def who(r: dict) -> str:
+    return f"{r['speaker']}: " if r.get("speaker") else ""
+
+
 def to_json(results: list[dict], path: str) -> None:
     Path(path).write_text(json.dumps({"segments": results}, ensure_ascii=False, indent=2),
                           encoding="utf-8")
@@ -41,7 +45,7 @@ def to_srt(results: list[dict], path: str) -> None:
         if not r["text"].strip():
             continue
         n += 1
-        blocks.append(f"{n}\n{ts(r['start'], True)} --> {ts(r['end'], True)}\n{r['text']}\n")
+        blocks.append(f"{n}\n{ts(r['start'], True)} --> {ts(r['end'], True)}\n{who(r)}{r['text']}\n")
     Path(path).write_text("\n".join(blocks), encoding="utf-8")
 
 
@@ -71,7 +75,7 @@ def to_docx(results: list[dict], path: str, title: str = "บทถอดเส�
 
     for r in results:
         p = doc.add_paragraph()
-        p.add_run(f"[{ts(r['start'])}] ").bold = True
+        p.add_run(f"[{ts(r['start'])}] {who(r)}").bold = True
         for piece in r["pieces"]:
             run = p.add_run(piece["text"])
             level = piece["level"]

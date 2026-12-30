@@ -33,13 +33,16 @@ class Segment:
     start: float
     end: float
     hyps: dict[str, str] = field(default_factory=dict)  # engine -> raw text
+    speaker: str | None = None
 
 
 def combine_segment(seg: Segment, order: list[str] | None = None,
                     weights: dict[str, float] | None = None,
                     adjudicator: Adjudicator | None = None,
                     glossary: list[str] | None = None) -> dict:
-    order = [e for e in (order or DEFAULT_ENGINES) if e in seg.hyps]
+    if order is None:       # best engines first, then any other engine that was run
+        order = DEFAULT_ENGINES + [e for e in seg.hyps if e not in DEFAULT_ENGINES]
+    order = [e for e in order if e in seg.hyps]
     norm = {e: normalize_for_vote(seg.hyps[e]) for e in order}
     units = {e: tokenize_units(norm[e]) for e in order}
     voted = vote(align(units, order), order, weights)
@@ -79,7 +82,7 @@ def combine_segment(seg: Segment, order: list[str] | None = None,
     for s in voted:
         counts[s.level] += 1
     return {
-        "id": seg.id, "start": seg.start, "end": seg.end,
+        "id": seg.id, "start": seg.start, "end": seg.end, "speaker": seg.speaker,
         "text": final_text,
         "pieces": pieces,
         "spans": [asdict(sp) for sp in spans],
