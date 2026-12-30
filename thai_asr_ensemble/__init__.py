@@ -4,4 +4,4 @@ proposed, and flag what is still uncertain for a human to listen to."""
 
 __version__ = "0.1.0"
 
-DEFAULT_ENGINES = ["visai", "openthai_offline", "pathumma"]   # best vote on three real recordings, see LOG.md
+DEFAULT_ENGINES = ["visai", "openthai_offline", "pathumma"]   # best vote on three real recordings, see docs/LOG.md

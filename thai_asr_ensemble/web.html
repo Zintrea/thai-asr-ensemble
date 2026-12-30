@@ -92,6 +92,9 @@ textarea { width: 100%; min-height: 6em; } #sumEdit { min-height: 50vh; }
         <span class="row"><button id="sumBtn">แก้</button><button id="sumAgain">สรุปใหม่</button></span></div>
       <p class="dim">สรุปโดย AI ในเครื่อง กดเวลาเพื่อฟังและตรวจก่อนนำไปใช้</p>
       <div id="summary"></div><textarea id="sumEdit" aria-label="แก้สรุป" hidden></textarea>
+      <h2>สรุปไม่ดีพอ? ให้ AI ตัวอื่นสรุป</h2>
+      <p class="dim">คัดลอกแล้ววางใน ChatGPT, Claude หรือ Gemini บทถอดทั้งหมดจะออกจากเครื่องนี้ ห้ามใช้กับเรื่องที่เป็นความลับ</p>
+      <div class="row"><button id="copyPrompt">คัดลอก prompt</button><a class="btn" id="prompt">โหลดเป็นไฟล์</a><button id="paste">วางคำตอบกลับ</button></div>
     </aside>
   </main>
 </div>
@@ -210,7 +213,7 @@ function drawSummary() {
     if (b) { if (!ul) out.push(ul = el('ul')); ul.append(el('li', {}, ...inline(b[1]))) }
     else if (t) { ul = null; out.push(el(t[0] === '#' ? 'h2' : 'p', {}, ...inline(t.replace(/^#+ */, '')))) }
   }
-  $('summary').replaceChildren(...out)
+  $('summary').replaceChildren(...out.length ? out : [el('p', { textContent: 'ยังไม่มีสรุป' })])
 }
 async function openJob() {
   const id = cur, d = await api('/' + id).catch(e => { fail(e); location.hash = '' }); if (!d || id !== cur) return
@@ -220,8 +223,8 @@ async function openJob() {
   $('state').textContent = stateText(j) + (j.error ? ': ' + j.error : ''); $('state').className = j.status === 'error' ? 'bad' : 'dim'
   $('retry').hidden = j.status !== 'error'; $('sumAgain').disabled = busy
   const ready = data.segments.length > 0; $('acts').hidden = $('segs').hidden = $('bar').hidden = !ready
-  if (ready && !hadText) { draw(); player.src = `/api/jobs/${id}/audio`; $('docx').href = `/api/jobs/${id}/docx`; $('srt').href = `/api/jobs/${id}/srt` }
-  $('side').hidden = !data.summary; if ($('sumEdit').hidden) drawSummary()
+  if (ready && !hadText) { draw(); player.src = `/api/jobs/${id}/audio`; $('docx').href = `/api/jobs/${id}/docx`; $('srt').href = `/api/jobs/${id}/srt`; $('prompt').href = `/api/jobs/${id}/prompt` }
+  $('side').hidden = !ready; if ($('sumEdit').hidden) drawSummary()
   if (busy) timer = setTimeout(openJob, 2000)
 }
 $('retry').onclick = () => post('retry', {}).then(openJob).catch(fail)
@@ -231,6 +234,14 @@ $('sumBtn').onclick = async () => {
   if (t.hidden) { t.value = data.summary } else { try { await post('summary', { text: t.value }) } catch (e) { return fail(e) } data.summary = t.value; drawSummary() }
   t.hidden = !t.hidden; $('summary').hidden = !t.hidden; $('sumBtn').textContent = t.hidden ? 'แก้' : 'บันทึก'
 }
+$('copyPrompt').onclick = async () => {
+  try {
+    const r = await fetch($('prompt').href); if (!r.ok) throw Error((await r.json()).error)
+    await navigator.clipboard.writeText(await r.text())
+    $('copyPrompt').textContent = 'คัดลอกแล้ว'; setTimeout(() => $('copyPrompt').textContent = 'คัดลอก prompt', 2500)
+  } catch (e) { fail(Error('คัดลอกไม่ได้ ใช้ปุ่ม โหลดเป็นไฟล์ แทน (' + e.message + ')')) }
+}
+$('paste').onclick = () => { if ($('sumEdit').hidden) $('sumBtn').click(); $('sumEdit').focus(); $('sumEdit').select() }
 $('showMaybe').onchange = e => document.body.classList.toggle('plain', !e.target.checked)
 $('rate').onchange = e => player.playbackRate = +e.target.value
 $('back').onclick = () => location.hash = ''

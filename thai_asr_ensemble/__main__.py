@@ -30,7 +30,7 @@ def _read_glossary(path: str | None) -> list[str]:
 
 
 def _weights(spec: str | None) -> dict[str, float]:
-    # "visai=1.2,openthai=1,typhoon=0.9"
+    # "visai=1.2,openthai_offline=1,pathumma=0.9"
     out: dict[str, float] = {}
     for part in (spec or "").split(","):
         if "=" in part:

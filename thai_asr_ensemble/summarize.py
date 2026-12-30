@@ -37,6 +37,13 @@ FINAL = {
 }
 
 
+def prompt_for_other_ai(results: list[dict], kind: str = "meeting") -> str:
+    """One text to paste into GPT, Claude or Gemini when the local summary is not good enough."""
+    task = FINAL[kind].replace("รวมบันทึกย่อต่อไปนี้", "อ่านบทถอดเสียงข้างล่างให้ครบทุกบรรทัด แล้วเขียน")
+    return (f"{task}\nใช้ Markdown ธรรมดา ขึ้นต้นข้อด้วย - ไม่ใช้ตาราง\n\nบทถอดเสียง:\n"
+            + "\n".join(transcript_lines(results)) + "\n")
+
+
 def transcript_lines(results: list[dict]) -> list[str]:
     return [f"[{ts(r['start'])}] {r['speaker'] + ': ' if r.get('speaker') else ''}{r['text']}"
             for r in results if r["text"].strip()]

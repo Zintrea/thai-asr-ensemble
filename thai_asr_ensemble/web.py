@@ -26,7 +26,7 @@ from . import DEFAULT_ENGINES
 from .evaluate import cer
 from .export import to_docx, to_srt
 from .pipeline import join_pieces
-from .summarize import DEFAULT_MODEL, FINAL, summarize, unload
+from .summarize import DEFAULT_MODEL, FINAL, prompt_for_other_ai, summarize, unload
 
 ROOT = Path(__file__).resolve().parents[1]
 MEETILY = Path.home() / "Music" / "meetily-recordings"
@@ -292,11 +292,15 @@ class Handler(BaseHTTPRequestHandler):
         raise KeyError(url.path)
 
     def _download(self, d: Path, what: str) -> None:
-        title = read_json(d / "job.json")["title"]
+        job = read_json(d / "job.json")
+        title = job["title"]
         summary = (d / "summary.md").read_text(encoding="utf-8") if (d / "summary.md").exists() else ""
         out = d / f"transcript.{what}"
         with self.jobs.lock:
             results = read_json(d / "transcript.json")["segments"]
+            if what == "prompt":
+                return self._send(prompt_for_other_ai(results, job["kind"]).encode("utf-8"), "text/plain; charset=utf-8",
+                                  Content_Disposition=f"attachment; filename*=UTF-8''{quote(title)}-prompt.txt")
             if what == "docx":
                 to_docx(results, str(out), title=title, summary=summary)
                 ctype = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"

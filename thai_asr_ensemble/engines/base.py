@@ -25,6 +25,13 @@ class Engine:
         return [t or "" for t in out]
 
 
+def free_gpu() -> None:
+    import gc
+    import torch
+    gc.collect()
+    torch.cuda.empty_cache()
+
+
 class MockEngine(Engine):
     """For tests: returns fixed texts."""
 

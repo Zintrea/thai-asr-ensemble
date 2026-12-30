@@ -2,27 +2,34 @@
 
 from __future__ import annotations
 
-from .openthai import OpenThai, join_sara_am
+from .base import Engine, free_gpu
 
 MODEL_ID = "nectec/Pathumma-asr-rnnt-0.6b"
 REVISION = "09950c860c624fbc4a8a94ac7675a85e4c0b4818"
 FILE = "pathumma-asr-rnnt-0.6b.nemo"   # from_pretrained() guesses "Pathumma-..." and gets a 404
 
 
-class Pathumma(OpenThai):
+class Pathumma(Engine):
     name = "pathumma"
 
-    def __init__(self, model_id: str = MODEL_ID, device: str = "cuda", batch_size: int = 4):
-        super().__init__(model_id=model_id, device=device, batch_size=batch_size)
+    def __init__(self, device: str = "cuda", batch_size: int = 4):
+        self.device = device
+        self.batch_size = batch_size
+        self.model = None
 
     def load(self) -> None:
         from huggingface_hub import hf_hub_download
         from nemo.collections.asr.models import ASRModel
-        path = hf_hub_download(self.model_id, FILE, revision=REVISION)
+        path = hf_hub_download(MODEL_ID, FILE, revision=REVISION)
         self.model = ASRModel.restore_from(path, map_location=self.device).eval()
 
     def transcribe(self, wav_paths: list[str]) -> list[str]:
         import soundfile as sf
-        audio = [sf.read(p, dtype="float32")[0] for p in wav_paths]
+        audio = [sf.read(p, dtype="float32")[0] for p in wav_paths]   # 16 kHz mono clips from vad.prepare
         outs = self.model.transcribe(audio, batch_size=self.batch_size)
-        return [join_sara_am(o.text if hasattr(o, "text") else str(o)) for o in outs]
+        texts = [o.text if hasattr(o, "text") else str(o) for o in outs]
+        return [t.replace("\u0e4d\u0e32", "\u0e33") for t in texts]    # the decoder writes sara am as two characters
+
+    def unload(self) -> None:
+        self.model = None
+        free_gpu()

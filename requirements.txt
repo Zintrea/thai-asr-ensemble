@@ -5,9 +5,8 @@ python-docx
 rapidfuzz              # optional: fast CER on long references
 pytest
 
-# Engines: install ONE STEP AT A TIME, each only after the user approves (see HANDOFF.md)
-# torch (CUDA build for RTX 5060)  -> Typhoon Whisper, OpenThai
-# transformers                     -> OpenThai2.1 Offline (default), Typhoon Whisper, speaker turns
-# nemo-toolkit[asr]==3.0.0         -> Pathumma (default) and OpenThai2.1 ASR Streaming (pin torch in the same pip call)
-# onnxruntime sentencepiece soundfile -> OpenThai2.1 ASR Edge on CPU (engine "openthai_edge")
+# Engines: install one step at a time, see README.md
+# torch (CUDA build for RTX 5060)  -> OpenThai2.1 Offline, Pathumma, speaker turns
+# transformers                     -> OpenThai2.1 Offline, speaker turns
+# nemo-toolkit[asr]==3.0.0         -> Pathumma (pin torch in the same pip call)
 # VISAI OpenSpeech server          -> its OWN venv .venv-visai (needs huggingface_hub < 2), see README

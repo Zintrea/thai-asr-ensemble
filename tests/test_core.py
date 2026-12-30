@@ -234,34 +234,21 @@ class _FakeNemo:
     def __init__(self):
         self.calls = []
 
-    def transcribe(self, audio, target_lang=None, batch_size=1):
-        self.calls.append((audio, target_lang))
+    def transcribe(self, audio, batch_size=1):
+        self.calls.append(audio)
         return [type("Hyp", (), {"text": "ทํางาน"})() for _ in audio]
 
 
-def test_openthai_passes_arrays_with_language_and_joins_sara_am(tmp_path):
-    sf = pytest.importorskip("soundfile")
-    import numpy as np
-    from thai_asr_ensemble.engines.openthai import OpenThai
-    wav = tmp_path / "a.wav"
-    sf.write(wav, np.zeros(1600, dtype="float32"), 16000)
-    e = OpenThai()
-    e.model = _FakeNemo()
-    assert e.transcribe([str(wav)]) == ["ทำงาน"]
-    audio, lang = e.model.calls[0]
-    assert isinstance(audio[0], np.ndarray) and lang == "th-mix"
-
-
-def test_openthai_edge_registered_and_transcribes(tmp_path):
+def test_pathumma_passes_arrays_and_joins_sara_am(tmp_path):
     sf = pytest.importorskip("soundfile")
     import numpy as np
     from thai_asr_ensemble.engines import get_engine
     wav = tmp_path / "a.wav"
     sf.write(wav, np.zeros(1600, dtype="float32"), 16000)
-    e = get_engine("openthai_edge")
-    e.asr = type("Fake", (), {"transcribe": lambda self, x: "ทํา" if len(x) == 1600 else "?"})()
-    assert e.name == "openthai_edge"
-    assert e.transcribe([str(wav)]) == ["ทำ"]
+    e = get_engine("pathumma")
+    e.model = _FakeNemo()
+    assert e.transcribe([str(wav)]) == ["ทำงาน"]
+    assert isinstance(e.model.calls[0][0], np.ndarray)
 
 
 def test_visai_loop_detector():
@@ -315,14 +302,11 @@ def test_llm_request_turns_off_thinking(monkeypatch):
     assert sent["reasoning_effort"] == "none" and sent["max_tokens"] == 8
 
 
-def test_new_engines_registered_and_loops_collapsed(tmp_path):
+def test_openthai_offline_collapses_loops():
     from thai_asr_ensemble.engines import get_engine
-    from thai_asr_ensemble.engines.openthai_offline import REVISION
     e = get_engine("openthai_offline")
     e.pipe = lambda paths, **kw: [{"text": "ครับ" * 9} for _ in paths]
-    assert e.name == "openthai_offline" and e.revision == REVISION
     assert e.transcribe(["a.wav"]) == ["ครับครับ"]
-    assert get_engine("pathumma").name == "pathumma"
 
 
 # ---------- speakers ----------
@@ -437,6 +421,8 @@ def test_web_server(tmp_path):
         (tmp_path / "x.docx").write_bytes(call("GET", f"/api/jobs/{job['id']}/docx")[1])
         with zipfile.ZipFile(tmp_path / "x.docx") as z:
             assert "ข้อ หนึ่ง" in z.read("word/document.xml").decode("utf-8")
+        prompt = call("GET", f"/api/jobs/{job['id']}/prompt")[1].decode("utf-8")
+        assert "แก้แล้ว <b>" in prompt and "## งานที่ต้องทำ" in prompt and "บันทึกย่อ" not in prompt
         assert call("GET", "/api/jobs/..%2f..%2fx/docx")[0] == 404
         assert call("POST", f"/api/jobs/{job['id']}/retry", b"{}", X_Transcript="1")[0] == 400     # already queued
     finally:
