@@ -80,7 +80,7 @@ textarea { width: 100%; min-height: 6em; } #sumEdit { min-height: 50vh; }
       <div class="row"><button id="back">กลับ</button><h1 id="title" style="overflow-wrap:anywhere"></h1></div>
       <div class="row"><span id="state" role="status"></span><button id="retry" hidden>ลองใหม่</button></div>
       <div class="row" id="acts" hidden>
-        <a class="btn" id="docx">โหลด Word</a><a class="btn" id="srt">โหลด SRT</a>
+        <button id="copyText">คัดลอกบทถอด</button><a class="btn" id="txt">โหลด TXT</a><a class="btn" id="docx">โหลด Word</a><a class="btn" id="srt">โหลด SRT</a>
         <button id="next">จุดที่ต้องฟังถัดไป</button>
         <label><input type="checkbox" id="showMaybe" checked> ขีดใต้คำที่โมเดลไม่ตรงกัน</label>
       </div>
@@ -223,7 +223,7 @@ async function openJob() {
   $('state').textContent = stateText(j) + (j.error ? ': ' + j.error : ''); $('state').className = j.status === 'error' ? 'bad' : 'dim'
   $('retry').hidden = j.status !== 'error'; $('sumAgain').disabled = busy
   const ready = data.segments.length > 0; $('acts').hidden = $('segs').hidden = $('bar').hidden = !ready
-  if (ready && !hadText) { draw(); player.src = `/api/jobs/${id}/audio`; $('docx').href = `/api/jobs/${id}/docx`; $('srt').href = `/api/jobs/${id}/srt`; $('prompt').href = `/api/jobs/${id}/prompt` }
+  if (ready && !hadText) { draw(); player.src = `/api/jobs/${id}/audio`; $('docx').href = `/api/jobs/${id}/docx`; $('srt').href = `/api/jobs/${id}/srt`; $('prompt').href = `/api/jobs/${id}/prompt`; $('txt').href = `/api/jobs/${id}/txt` }
   $('side').hidden = !ready; if ($('sumEdit').hidden) drawSummary()
   if (busy) timer = setTimeout(openJob, 2000)
 }
@@ -234,13 +234,15 @@ $('sumBtn').onclick = async () => {
   if (t.hidden) { t.value = data.summary } else { try { await post('summary', { text: t.value }) } catch (e) { return fail(e) } data.summary = t.value; drawSummary() }
   t.hidden = !t.hidden; $('summary').hidden = !t.hidden; $('sumBtn').textContent = t.hidden ? 'แก้' : 'บันทึก'
 }
-$('copyPrompt').onclick = async () => {
+async function copy(button, link, label) {
   try {
-    const r = await fetch($('prompt').href); if (!r.ok) throw Error((await r.json()).error)
+    const r = await fetch(link.href); if (!r.ok) throw Error((await r.json()).error)
     await navigator.clipboard.writeText(await r.text())
-    $('copyPrompt').textContent = 'คัดลอกแล้ว'; setTimeout(() => $('copyPrompt').textContent = 'คัดลอก prompt', 2500)
-  } catch (e) { fail(Error('คัดลอกไม่ได้ ใช้ปุ่ม โหลดเป็นไฟล์ แทน (' + e.message + ')')) }
+    button.textContent = 'คัดลอกแล้ว'; setTimeout(() => button.textContent = label, 2500)
+  } catch (e) { fail(Error(`คัดลอกไม่ได้ ใช้ปุ่ม ${link.textContent} แทน (${e.message})`)) }
 }
+$('copyText').onclick = e => copy(e.target, $('txt'), 'คัดลอกบทถอด')
+$('copyPrompt').onclick = e => copy(e.target, $('prompt'), 'คัดลอก prompt')
 $('paste').onclick = () => { if ($('sumEdit').hidden) $('sumBtn').click(); $('sumEdit').focus(); $('sumEdit').select() }
 $('showMaybe').onchange = e => document.body.classList.toggle('plain', !e.target.checked)
 $('rate').onchange = e => player.playbackRate = +e.target.value

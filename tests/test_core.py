@@ -422,6 +422,7 @@ def test_web_server(tmp_path):
         with zipfile.ZipFile(tmp_path / "x.docx") as z:
             assert "ข้อ หนึ่ง" in z.read("word/document.xml").decode("utf-8")
         prompt = call("GET", f"/api/jobs/{job['id']}/prompt")[1].decode("utf-8")
+        assert call("GET", f"/api/jobs/{job['id']}/txt")[1].decode("utf-8") == "[00:00:00] ผู้พูด 1: แก้แล้ว <b>\n"
         assert "แก้แล้ว <b>" in prompt and "## งานที่ต้องทำ" in prompt and "บันทึกย่อ" not in prompt
         assert call("GET", "/api/jobs/..%2f..%2fx/docx")[0] == 404
         assert call("POST", f"/api/jobs/{job['id']}/retry", b"{}", X_Transcript="1")[0] == 400     # already queued

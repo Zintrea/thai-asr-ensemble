@@ -26,7 +26,7 @@ from . import DEFAULT_ENGINES
 from .evaluate import cer
 from .export import to_docx, to_srt
 from .pipeline import join_pieces
-from .summarize import DEFAULT_MODEL, FINAL, prompt_for_other_ai, summarize, unload
+from .summarize import DEFAULT_MODEL, FINAL, prompt_for_other_ai, summarize, transcript_lines, unload
 
 ROOT = Path(__file__).resolve().parents[1]
 MEETILY = Path.home() / "Music" / "meetily-recordings"
@@ -298,9 +298,11 @@ class Handler(BaseHTTPRequestHandler):
         out = d / f"transcript.{what}"
         with self.jobs.lock:
             results = read_json(d / "transcript.json")["segments"]
-            if what == "prompt":
-                return self._send(prompt_for_other_ai(results, job["kind"]).encode("utf-8"), "text/plain; charset=utf-8",
-                                  Content_Disposition=f"attachment; filename*=UTF-8''{quote(title)}-prompt.txt")
+            if what in ("prompt", "txt"):
+                text = prompt_for_other_ai(results, job["kind"]) if what == "prompt" else "\n".join(transcript_lines(results)) + "\n"
+                name = quote(title) + ("-prompt.txt" if what == "prompt" else ".txt")
+                return self._send(text.encode("utf-8"), "text/plain; charset=utf-8",
+                                  Content_Disposition=f"attachment; filename*=UTF-8''{name}")
             if what == "docx":
                 to_docx(results, str(out), title=title, summary=summary)
                 ctype = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
