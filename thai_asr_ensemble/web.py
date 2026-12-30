@@ -188,8 +188,10 @@ class Jobs:
 
         def progress(done, total):
             self.update(job_id, stage=f"{STAGES['summary']} {done + 1}/{total}")
-        text = summarize(results, DEFAULT_MODEL, job["kind"], progress=progress)
-        unload(DEFAULT_MODEL)
+        try:
+            text = summarize(results, DEFAULT_MODEL, job["kind"], progress=progress)
+        finally:
+            unload(DEFAULT_MODEL)
         write_text(d / "summary.md", text)
 
     def detail(self, job_id: str) -> dict:

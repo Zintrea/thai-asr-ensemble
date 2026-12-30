@@ -1,4 +1,4 @@
-# Core (tested in the handoff build: 19 tests pass)
+# Core
 pythainlp>=5.0
 python-crfsuite        # needed by pythainlp's default syllable tokenizer (han_solo)
 python-docx
@@ -7,7 +7,7 @@ pytest
 
 # Engines: install ONE STEP AT A TIME, each only after the user approves (see HANDOFF.md)
 # torch (CUDA build for RTX 5060)  -> Typhoon Whisper, OpenThai
-# transformers                     -> Typhoon Whisper
-# nemo-toolkit[asr]==3.0.0         -> OpenThai2.1 ASR Streaming (engine "openthai"; pin torch in the same pip call)
+# transformers                     -> OpenThai2.1 Offline (default), Typhoon Whisper, speaker turns
+# nemo-toolkit[asr]==3.0.0         -> Pathumma (default) and OpenThai2.1 ASR Streaming (pin torch in the same pip call)
 # onnxruntime sentencepiece soundfile -> OpenThai2.1 ASR Edge on CPU (engine "openthai_edge")
 # VISAI OpenSpeech server          -> its OWN venv .venv-visai (needs huggingface_hub < 2), see README

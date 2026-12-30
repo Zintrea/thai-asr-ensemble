@@ -1,7 +1,26 @@
 # Thai ASR Ensemble
 
-ถอดเสียงภาษาไทยด้วย 3 โมเดล แล้วโหวตทีละพยางค์ ช่วงที่ยังไม่แน่ใจจะไฮไลต์ให้คนฟังซ้ำ
+ถอดเสียงภาษาไทยด้วย 3 โมเดล (VISAI, OpenThai2.1 Offline, Pathumma) แล้วโหวตทีละพยางค์ ช่วงที่ยังไม่แน่ใจจะไฮไลต์ให้คนฟังซ้ำ
+แยกผู้พูด สรุปประชุมหรือบทเรียน และแก้ผลได้ในหน้าเว็บ ทุกขั้นทำงานในเครื่อง ไม่ส่งเสียงหรือข้อความออกไปไหน
 รายละเอียดการออกแบบ สถานะ engine และลำดับงานอยู่ใน [HANDOFF.md](HANDOFF.md) ส่วนประวัติการเปลี่ยนแปลงอยู่ใน [LOG.md](LOG.md)
+
+## ใช้งานประจำวัน (หน้าเว็บ)
+
+ติดตั้งตามหัวข้อถัดไปให้ครบก่อน เปิดโปรแกรม Ollama ไว้ แล้วรัน:
+
+```powershell
+.\.venv\Scripts\python.exe -m thai_asr_ensemble web
+```
+
+ผลที่ควรได้: เบราว์เซอร์เปิด `http://127.0.0.1:8765/` (เข้าได้จากเครื่องนี้เท่านั้น) กด Ctrl+C เพื่อปิด
+
+1. ลากไฟล์เสียงหรือวิดีโอมาวาง หรือเลือกไฟล์ที่อัดด้วย Meetily (`~/Music/meetily-recordings`) แล้วเลือกว่าเป็นประชุมหรือบรรยาย
+2. รอผล: เสียง 47 นาทีใช้ราว 10 นาที (เครื่อง RTX 5060 8 GB, RAM 40 GB)
+3. กดเวลาเพื่อฟัง กดคำสีแดงเพื่อเลือกคำที่ถูก กด "แก้" เพื่อพิมพ์เอง กดชื่อผู้พูดเพื่อเปลี่ยนชื่อ
+4. ติ๊ก "ตรวจแล้ว" ในช่วงที่ฟังและแก้จนถูก หน้าเว็บจะบอกว่าระบบถอดผิดจริงกี่เปอร์เซ็นต์
+5. กด "สรุปใหม่" หลังแก้ แล้วโหลด Word หรือ SRT
+
+งานทั้งหมดเก็บใน `jobs/` (ไม่เข้า git) สรุปเขียนโดย AI ต้องกดเวลาฟังตรวจก่อนนำไปใช้
 
 ## ติดตั้ง (Windows, PowerShell)
 
@@ -18,9 +37,11 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-ผลที่ควรได้: `24 passed`
+ผลที่ควรได้: `36 passed`
 
 ## ติดตั้ง engine
+
+หน้าเว็บใช้ torch, NeMo, VISAI, OpenThai2.1 Offline, Pathumma, Nemotron และ Ollama ส่วน Typhoon, OpenThai Edge และ Streaming เป็นตัวเลือก ใช้ผ่าน `--engines` เท่านั้น
 
 ### Typhoon Whisper (GPU, ทดสอบแล้วบน RTX 5060)
 
@@ -98,6 +119,37 @@ py -3.12 -m venv .venv-visai
 
 ไลเซนส์โมเดลคือ CC BY-SA 4.0 ถ้าใช้ในแอปหรือบริการต้องใส่เครดิตว่า "Powered by VISAI OpenSpeech"
 
+### OpenThai2.1 Offline, Pathumma และ Nemotron (GPU)
+
+ไม่มีแพ็กเกจเพิ่ม ใช้ torch, transformers (หัวข้อ Typhoon) และ NeMo (หัวข้อ OpenThai Streaming) ชุดเดิม โมเดลดาวน์โหลดเองตอนใช้ครั้งแรกลง `$env:HF_HOME`
+
+| ชื่อ | หน้าที่ | ขนาด | เวลากับเสียง 47 นาที | ไลเซนส์ |
+| --- | --- | --- | --- | --- |
+| `openthai_offline` | ถอดเสียง | 3.1 GB | 123 วินาที | OpenThai Community License 1.1 ใช้เชิงพาณิชย์ฟรีถ้ารายได้ไม่เกิน 10 ล้าน USD/ปี |
+| `pathumma` | ถอดเสียง | 2.4 GB | 52 วินาที | CC BY 4.0 (NECTEC) |
+| Nemotron-3-Diarization | แยกผู้พูด (`--speakers`) | 0.4 GB | 10 วินาที | OpenMDW 1.1 (NVIDIA) |
+
+```powershell
+$env:HF_HOME = "$PWD\.hf"; .\.venv\Scripts\python.exe -m thai_asr_ensemble transcribe work/test --engines openthai_offline,pathumma
+```
+
+ผลที่ควรได้: `wrote work\test\segments_hyps.json`
+
+### โมเดลสรุป (Ollama)
+
+ใช้ `gemma4:26b-32K` คือ `gemma4:26b` (18 GB) ที่ตั้ง context เป็น 32K สร้างครั้งเดียว:
+
+```powershell
+ollama pull gemma4:26b
+```
+
+```powershell
+Set-Content -Encoding ascii Modelfile "FROM gemma4:26b`nPARAMETER num_ctx 32768"; ollama create gemma4:26b-32K -f Modelfile; Remove-Item Modelfile
+```
+
+ผลที่ควรได้: `ollama list` มี `gemma4:26b-32K` เปลี่ยนโมเดลได้ที่ `DEFAULT_MODEL` ใน `thai_asr_ensemble/summarize.py` (ผลเทียบอยู่ใน LOG)
+ถ้าสรุปไม่สำเร็จ บทถอดยังอยู่ครบ กด "ลองใหม่" ได้เลย
+
 ### LLM ผู้ตัดสิน (Ollama, ไม่บังคับ)
 
 ใช้เลือกคำในช่วงที่ engine ถอดไม่ตรงกัน ทดสอบแล้วกับ `qwen3.5:4b`, `gemma4:e4b`, `qwen3.5:9b`, `hf.co/typhoon-ai/typhoon2.5-qwen3-4b-gguf:Q4_K_M` (ผลเทียบอยู่ใน LOG) โค้ดส่ง `reasoning_effort: "none"` ไปปิดโหมดคิด ไม่อย่างนั้นโมเดลพวกนี้จะตอบว่าง
@@ -130,8 +182,10 @@ $env:PYTHONIOENCODING = "utf-8"; $env:HF_HOME = "$PWD\.hf"; .\.venv\Scripts\pyth
 
 ผลที่ควรได้: `out_step6/run/` มี `transcript.json`, `transcript.srt`, `transcript.docx`, `claude_decisions.json` และข้อความ `needs human review: N spans` (เสียง 40 วินาทีใช้ราว 90 วินาที ส่วนใหญ่เป็นเวลาโหลดโมเดล)
 
+รันโดยไม่ใช้หน้าเว็บ: ไม่ต้องใส่ `--engines` จะได้ 3 ตัวหลัก และใส่ `--speakers` เพื่อแยกผู้พูด
+
 คำสั่งย่อยอื่นๆ: `prepare`, `transcribe`, `combine`, `apply-decisions`, `eval` (ดูได้ด้วย `-h`)
 
 ## License
 
-โค้ดใน repo นี้ใช้ MIT (ดู [LICENSE](LICENSE)) ส่วนโมเดลแต่ละตัวใช้ license ของตัวเอง ดูได้ในตารางของ [HANDOFF.md](HANDOFF.md) ข้อ 4 และในหัวข้อ VISAI ข้างบน
+โค้ดใน repo นี้ใช้ MIT (ดู [LICENSE](LICENSE)) ส่วนโมเดลแต่ละตัวใช้ license ของตัวเอง ดูได้ในตารางของ [HANDOFF.md](HANDOFF.md) ข้อ 4 และในหัวข้อ engine ข้างบน ถ้านำไปให้บริการต้องแสดงเครดิต "Powered by VISAI OpenSpeech" และ Pathumma (NECTEC)
