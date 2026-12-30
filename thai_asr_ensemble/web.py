@@ -25,8 +25,9 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 from . import DEFAULT_ENGINES
 from .evaluate import cer
 from .export import to_docx, to_srt
+from .kinds import check_kind, menu_html
 from .pipeline import join_pieces
-from .summarize import DEFAULT_MODEL, FINAL, prompt_for_other_ai, summarize, transcript_lines, unload
+from .summarize import DEFAULT_MODEL, prompt_for_other_ai, summarize, transcript_lines, unload
 
 ROOT = Path(__file__).resolve().parents[1]
 MEETILY = Path.home() / "Music" / "meetily-recordings"
@@ -127,10 +128,10 @@ class Jobs:
     def new_id(self) -> str:
         return time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:4]
 
-    def add(self, job_id: str, title: str, source: Path, kind: str, speakers: bool) -> dict:
+    def add(self, job_id: str, title: str, source: Path, kind: dict, speakers: bool) -> dict:
         d = self.root / job_id
         d.mkdir(exist_ok=True)
-        job = {"id": job_id, "title": title, "source": str(source), "kind": kind, "speakers": speakers,
+        job = {"id": job_id, "title": title, "source": str(source), **kind, "speakers": speakers,
                "status": "queued", "stage": "", "error": "", "created": time.strftime("%Y-%m-%d %H:%M")}
         write_json(d / "job.json", job)
         self.queue.put((job_id, "all"))
@@ -189,7 +190,8 @@ class Jobs:
         def progress(done, total):
             self.update(job_id, stage=f"{STAGES['summary']} {done + 1}/{total}")
         try:
-            text = summarize(results, DEFAULT_MODEL, job["kind"], progress=progress)
+            text = summarize(results, DEFAULT_MODEL, job["kind"], progress=progress,
+                             headings=job.get("headings", ""))
         finally:
             unload(DEFAULT_MODEL)
         write_text(d / "summary.md", text)
@@ -277,7 +279,7 @@ class Handler(BaseHTTPRequestHandler):
     def _get(self, url) -> None:
         parts = [unquote(p) for p in url.path.strip("/").split("/")]
         if url.path == "/":
-            page = Path(__file__).with_name("web.html").read_bytes()
+            page = Path(__file__).with_name("web.html").read_text(encoding="utf-8").replace("<!--kinds-->", menu_html()).encode("utf-8")
             return self._send(page, "text/html; charset=utf-8",
                               Content_Security_Policy="default-src 'self' 'unsafe-inline'; img-src data:; frame-ancestors 'none'")
         if parts == ["api", "jobs"]:
@@ -299,7 +301,8 @@ class Handler(BaseHTTPRequestHandler):
         with self.jobs.lock:
             results = read_json(d / "transcript.json")["segments"]
             if what in ("prompt", "txt"):
-                text = prompt_for_other_ai(results, job["kind"]) if what == "prompt" else "\n".join(transcript_lines(results)) + "\n"
+                text = (prompt_for_other_ai(results, job["kind"], job.get("headings", "")) if what == "prompt"
+                        else "\n".join(transcript_lines(results)) + "\n")
                 name = quote(title) + ("-prompt.txt" if what == "prompt" else ".txt")
                 return self._send(text.encode("utf-8"), "text/plain; charset=utf-8",
                                   Content_Disposition=f"attachment; filename*=UTF-8''{name}")
@@ -355,6 +358,8 @@ class Handler(BaseHTTPRequestHandler):
         self.jobs.dir(job_id)
         if action == "edit":
             return self._json(self.jobs.change(job_id, body))
+        if action == "kind":
+            return self._json(self.jobs.update(job_id, **check_kind(str(body["kind"]), str(body.get("headings", "")))))
         if action == "summary":
             write_text(self.jobs.dir(job_id) / "summary.md", str(body["text"]))
             return self._json({"ok": True})
@@ -367,10 +372,12 @@ class Handler(BaseHTTPRequestHandler):
         raise KeyError(action)
 
     def _add(self, q: dict, length: int) -> None:
-        kind = q.get("kind", "meeting")
         job_id, speakers = self.jobs.new_id(), q.get("speakers") == "1"
-        if kind not in FINAL:
-            raise ValueError("unknown kind")
+        try:
+            kind = check_kind(q.get("kind", "meeting"), q.get("headings", ""))
+        except ValueError:
+            self.close_connection = True        # the upload was not read
+            raise
         if "meetily" in q:
             rec = next(r for r in meetily_recordings() if r["folder"] == q["meetily"])
             return self._json(self.jobs.add(job_id, rec["folder"], Path(rec["file"]), kind, speakers))

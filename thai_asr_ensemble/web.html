@@ -55,6 +55,7 @@ textarea { width: 100%; min-height: 6em; } #sumEdit { min-height: 50vh; }
 #bar { position: fixed; inset: auto 0 0; background: var(--panel); border-top: 1px solid var(--line); padding: 10px 20px; }
 #bar .row { max-width: 1360px; margin: auto; flex-wrap: nowrap; } #bar audio { flex: 1; min-width: 0; height: 40px; }
 #summary ul { padding-left: 1.2em; margin: .2em 0; } #msg { position: fixed; bottom: 90px; left: 50%; transform: translateX(-50%); z-index: 9; }
+.heads { width: 100%; margin-top: 10px; }
 [hidden] { display: none !important; }
 </style>
 </head>
@@ -67,9 +68,10 @@ textarea { width: 100%; min-height: 6em; } #sumEdit { min-height: 50vh; }
       <input type="file" id="file" accept="audio/*,video/*,.m4a,.mp3,.wav,.mp4,.aac,.ogg,.flac,.webm,.mov,.mkv" hidden>
       <button class="main" id="pick">เลือกไฟล์</button>
       <div class="row" style="justify-content:center;margin-top:16px">
-        <label>ชนิด <select id="kind"><option value="meeting">ประชุม</option><option value="lecture">เรียนหรือบรรยาย</option></select></label>
+        <label>ชนิด <select id="kind"><!--kinds--></select></label>
         <label><input type="checkbox" id="speakers" checked> แยกผู้พูด</label>
       </div>
+      <input type="text" id="heads" class="heads" aria-label="หัวข้อสรุป" placeholder="หัวข้อสรุป คั่นด้วยจุลภาค เช่น งบประมาณ, ปัญหา, ข้อเสนอ" hidden>
       <p class="dim" id="up" role="status" style="margin-bottom:0">เสียงและข้อความอยู่ในเครื่องนี้เท่านั้น</p>
     </section>
     <section class="panel"><h2 style="margin-top:0">งานทั้งหมด</h2><ul class="list" id="jobs"></ul></section>
@@ -91,6 +93,8 @@ textarea { width: 100%; min-height: 6em; } #sumEdit { min-height: 50vh; }
       <div class="row" style="justify-content:space-between"><h2 style="margin:0">สรุป</h2>
         <span class="row"><button id="sumBtn">แก้</button><button id="sumAgain">สรุปใหม่</button></span></div>
       <p class="dim">สรุปโดย AI ในเครื่อง กดเวลาเพื่อฟังและตรวจก่อนนำไปใช้</p>
+      <div class="row"><label>ชนิด <select id="jobKind"><!--kinds--></select></label></div>
+      <input type="text" id="jobHeads" class="heads" aria-label="หัวข้อสรุป" placeholder="หัวข้อสรุป คั่นด้วยจุลภาค เช่น งบประมาณ, ปัญหา, ข้อเสนอ" hidden>
       <div id="summary"></div><textarea id="sumEdit" aria-label="แก้สรุป" hidden></textarea>
       <h2>สรุปไม่ดีพอ? ให้ AI ตัวอื่นสรุป</h2>
       <p class="dim">คัดลอกแล้ววางใน ChatGPT, Claude หรือ Gemini บทถอดทั้งหมดจะออกจากเครื่องนี้ ห้ามใช้กับเรื่องที่เป็นความลับ</p>
@@ -128,8 +132,10 @@ async function home() {
     el('span', { className: 'name' }, m.folder, el('div', { className: 'dim', textContent: `${m.date}, ${(m.size / 1e6).toFixed(1)} MB` })),
     el('button', { textContent: 'ถอดเสียง', onclick: e => { e.target.disabled = true; add({ meetily: m.folder }).catch(fail) } }))))
 }
+$('kind').onchange = () => { $('heads').hidden = $('kind').value !== 'custom'; if (!$('heads').hidden) $('heads').focus() }
 async function add(what, file) {
-  const q = new URLSearchParams({ ...what, kind: $('kind').value, speakers: $('speakers').checked ? 1 : 0 })
+  if ($('kind').value === 'custom' && !$('heads').value.trim()) { $('heads').focus(); throw Error('พิมพ์หัวข้อสรุปก่อน แล้วเลือกไฟล์อีกครั้ง') }
+  const q = new URLSearchParams({ ...what, kind: $('kind').value, headings: $('heads').value, speakers: $('speakers').checked ? 1 : 0 })
   const j = await new Promise((ok, no) => {
     const x = new XMLHttpRequest(); x.open('POST', '/api/jobs?' + q); x.setRequestHeader('X-Transcript', '1')
     x.upload.onprogress = e => $('up').textContent = `กำลังเพิ่มไฟล์ ${Math.round(100 * e.loaded / e.total)}%`
@@ -222,13 +228,22 @@ async function openJob() {
   $('title').textContent = document.title = j.title
   $('state').textContent = stateText(j) + (j.error ? ': ' + j.error : ''); $('state').className = j.status === 'error' ? 'bad' : 'dim'
   $('retry').hidden = j.status !== 'error'; $('sumAgain').disabled = busy
+  if (first) { $('jobKind').value = j.kind; $('jobHeads').value = j.headings || ''; $('jobHeads').hidden = j.kind !== 'custom' }
   const ready = data.segments.length > 0; $('acts').hidden = $('segs').hidden = $('bar').hidden = !ready
   if (ready && !hadText) { draw(); player.src = `/api/jobs/${id}/audio`; $('docx').href = `/api/jobs/${id}/docx`; $('srt').href = `/api/jobs/${id}/srt`; $('prompt').href = `/api/jobs/${id}/prompt`; $('txt').href = `/api/jobs/${id}/txt` }
   $('side').hidden = !ready; if ($('sumEdit').hidden) drawSummary()
   if (busy) timer = setTimeout(openJob, 2000)
 }
 $('retry').onclick = () => post('retry', {}).then(openJob).catch(fail)
-$('sumAgain').onclick = () => { if (confirm('สรุปใหม่จากบทถอดที่แก้แล้ว? สรุปเดิมจะถูกแทนที่')) post('summarize', {}).then(openJob).catch(fail) }
+const saveKind = () => post('kind', { kind: $('jobKind').value, headings: $('jobHeads').value })
+$('jobKind').onchange = () => {
+  $('jobHeads').hidden = $('jobKind').value !== 'custom'
+  if ($('jobHeads').hidden || $('jobHeads').value.trim()) saveKind().catch(fail); else $('jobHeads').focus()
+}
+$('jobHeads').onchange = () => saveKind().catch(fail)
+$('sumAgain').onclick = () => {
+  if (confirm(`สรุปใหม่แบบ "${$('jobKind').selectedOptions[0].text}" จากบทถอดที่แก้แล้ว? สรุปเดิมจะถูกแทนที่`)) saveKind().then(() => post('summarize', {})).then(openJob).catch(fail)
+}
 $('sumBtn').onclick = async () => {
   const t = $('sumEdit')
   if (t.hidden) { t.value = data.summary } else { try { await post('summary', { text: t.value }) } catch (e) { return fail(e) } data.summary = t.value; drawSummary() }

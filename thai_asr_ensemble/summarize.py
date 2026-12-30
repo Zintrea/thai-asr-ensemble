@@ -12,6 +12,7 @@ import urllib.error
 import urllib.request
 
 from .export import ts
+from .kinds import BY_KEY, split_headings
 
 DEFAULT_MODEL = "gemma4:26b-32K"
 
@@ -26,20 +27,29 @@ NOTES = ("อ่านบทถอดเสียงช่วงนี้แล�
 
 SHORT = "หัวข้อ ประเด็นอื่นที่คุยกัน เขียนไม่เกิน 15 ข้อ ข้อละ 1 บรรทัด ให้เลือกเรื่องที่คนฟังต้องรู้หรือต้องทำตาม ตัดเรื่องเล่า คำสอน และมุกออก\n"
 
-FINAL = {
-    "meeting": ("รวมบันทึกย่อต่อไปนี้เป็นสรุปการประชุม รวมข้อที่ซ้ำกัน แต่อย่าตัดวันที่ ตัวเลข หรืองานที่มอบหมายทิ้ง "
-                "ใช้หัวข้อตามนี้ หัวข้อไหนไม่มีข้อมูลให้เขียนว่า ไม่มี\n"
-                "## สรุปย่อ\n## มติและกฎที่ตกลง\n## งานที่ต้องทำ (ใคร / ทำอะไร / กำหนด)\n"
-                "## วันและกำหนดการ\n## ประเด็นอื่นที่คุยกัน\n" + SHORT + RULES),
-    "lecture": ("รวมบันทึกย่อต่อไปนี้เป็นสรุปบทเรียน ใช้หัวข้อตามนี้ หัวข้อไหนไม่มีข้อมูลให้เขียนว่า ไม่มี\n"
-                "## สรุปย่อ\n## เนื้อหาหลัก\n## คำศัพท์และนิยาม\n## ตัวอย่างที่ยก\n"
-                "## งานและเรื่องที่บอกว่าจะสอบ\n" + RULES),
-}
+BRIEF = "หัวข้อ สรุปย่อ เขียนเป็นความเรียงไม่เกิน 3 ประโยค ห้ามใส่เป็นข้อๆ รายละเอียดให้อยู่ในหัวข้ออื่น\n"
+KEEP = "รวมข้อที่ซ้ำกัน แต่อย่าตัดวันที่ ตัวเลข หรืองานที่มอบหมายทิ้ง "
 
 
-def prompt_for_other_ai(results: list[dict], kind: str = "meeting") -> str:
+def headings_of(kind: str, headings: str = "") -> list[str]:
+    return ["สรุปย่อ"] + (split_headings(headings) if kind == "custom" else BY_KEY[kind][2])
+
+
+def notes_prompt(kind: str, headings: str = "") -> str:
+    if kind in ("meeting", "lecture"):      # tuned on real recordings without the extra line
+        return NOTES
+    return NOTES + "\nบันทึกนี้จะใช้เขียนหัวข้อ: " + ", ".join(headings_of(kind, headings)[1:]) + " จดข้อมูลของหัวข้อเหล่านี้ให้ครบ"
+
+
+def final_prompt(kind: str, headings: str = "") -> str:
+    return (f"รวมบันทึกย่อต่อไปนี้เป็น{BY_KEY[kind][1]} " + ("" if kind == "lecture" else KEEP)
+            + "ใช้หัวข้อตามนี้ หัวข้อไหนไม่มีข้อมูลให้เขียนว่า ไม่มี\n"
+            + "".join(f"## {h}\n" for h in headings_of(kind, headings)) + {"meeting": SHORT, "lecture": ""}.get(kind, BRIEF) + RULES)
+
+
+def prompt_for_other_ai(results: list[dict], kind: str = "meeting", headings: str = "") -> str:
     """One text to paste into GPT, Claude or Gemini when the local summary is not good enough."""
-    task = FINAL[kind].replace("รวมบันทึกย่อต่อไปนี้", "อ่านบทถอดเสียงข้างล่างให้ครบทุกบรรทัด แล้วเขียน")
+    task = final_prompt(kind, headings).replace("รวมบันทึกย่อต่อไปนี้", "อ่านบทถอดเสียงข้างล่างให้ครบทุกบรรทัด แล้วเขียน")
     return (f"{task}\nใช้ Markdown ธรรมดา ขึ้นต้นข้อด้วย - ไม่ใช้ตาราง\n\nบทถอดเสียง:\n"
             + "\n".join(transcript_lines(results)) + "\n")
 
@@ -92,13 +102,13 @@ def ollama_chat(system: str, user: str, model: str, url: str = "http://localhost
 
 
 def summarize(results: list[dict], model: str, kind: str = "meeting", chat=ollama_chat,
-              progress=lambda done, total: None) -> str:
+              progress=lambda done, total: None, headings: str = "") -> str:
     parts = split_parts(transcript_lines(results))
     if not parts:
         return ""
     notes = []
     for k, part in enumerate(parts):
         progress(k, len(parts) + 1)
-        notes.append(chat(NOTES, part, model))
+        notes.append(chat(notes_prompt(kind, headings), part, model))
     progress(len(parts), len(parts) + 1)
-    return chat(FINAL[kind], "\n\n".join(notes), model)
+    return chat(final_prompt(kind, headings), "\n\n".join(notes), model)

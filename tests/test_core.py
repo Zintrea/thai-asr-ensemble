@@ -336,7 +336,7 @@ def test_speaker_reaches_the_exports(tmp_path):
 # ---------- summary ----------
 
 def test_summary_reads_every_part_then_merges():
-    from thai_asr_ensemble.summarize import FINAL, NOTES, summarize
+    from thai_asr_ensemble.summarize import NOTES, final_prompt, summarize
     calls = []
 
     def chat(system, user, model):
@@ -345,9 +345,20 @@ def test_summary_reads_every_part_then_merges():
 
     rs = [{"start": k * 60, "speaker": "ผู้พูด 1", "text": "ก" * 2500} for k in range(5)]
     assert summarize(rs, "m", "lecture", chat) == "- note 4"
-    assert [c[0] for c in calls] == [NOTES] * 3 + [FINAL["lecture"]]
+    assert [c[0] for c in calls] == [NOTES] * 3 + [final_prompt("lecture")]
     assert sum(c[1].count("ผู้พูด 1: ") for c in calls[:3]) == 5       # nothing dropped
     assert "[00:04:00]" in calls[2][1] and calls[3][1] == "- note 1\n\n- note 2\n\n- note 3"
+
+
+def test_every_kind_has_its_own_headings():
+    from thai_asr_ensemble.kinds import BY_KEY, menu_html
+    from thai_asr_ensemble.summarize import final_prompt, notes_prompt
+    menu = menu_html()
+    assert len(BY_KEY) == 19 and len({v[0] for v in BY_KEY.values()}) == 19
+    for key, (name, _, headings) in BY_KEY.items():
+        assert f'<option value="{key}">{name}</option>' in menu
+        assert all(f"## {h}\n" in final_prompt(key, "ก") for h in headings or ["ก"])
+        assert key in ("meeting", "lecture") or (headings or ["ก"])[0] in notes_prompt(key, "ก")
 
 
 def test_cut_off_summary_is_an_error(monkeypatch):
@@ -424,6 +435,13 @@ def test_web_server(tmp_path):
         prompt = call("GET", f"/api/jobs/{job['id']}/prompt")[1].decode("utf-8")
         assert call("GET", f"/api/jobs/{job['id']}/txt")[1].decode("utf-8") == "[00:00:00] ผู้พูด 1: แก้แล้ว <b>\n"
         assert "แก้แล้ว <b>" in prompt and "## งานที่ต้องทำ" in prompt and "บันทึกย่อ" not in prompt
+        assert call("POST", "/api/jobs?name=a.m4a&kind=custom", b"x", X_Transcript="1")[0] == 400       # no headings
+        kind = f"/api/jobs/{job['id']}/kind"
+        assert call("POST", kind, b'{"kind": "nope"}', X_Transcript="1")[0] == 400
+        body = json.dumps({"kind": "custom", "headings": " งบ ,\n## ปัญหา,, "})
+        assert json.loads(call("POST", kind, body, X_Transcript="1")[1])["headings"] == "งบ, ปัญหา"
+        prompt = call("GET", f"/api/jobs/{job['id']}/prompt")[1].decode("utf-8")
+        assert "## สรุปย่อ\n## งบ\n## ปัญหา\n" in prompt and "มติและกฎ" not in prompt
         assert call("GET", "/api/jobs/..%2f..%2fx/docx")[0] == 404
         assert call("POST", f"/api/jobs/{job['id']}/retry", b"{}", X_Transcript="1")[0] == 400     # already queued
     finally:
@@ -434,7 +452,7 @@ def test_web_server(tmp_path):
 def test_interrupted_job_never_overwrites_corrections(tmp_path):
     from thai_asr_ensemble.web import Jobs
     jobs = Jobs(tmp_path)
-    job = jobs.add(jobs.new_id(), "t", tmp_path / "gone.m4a", "meeting", True)
+    job = jobs.add(jobs.new_id(), "t", tmp_path / "gone.m4a", {"kind": "meeting"}, True)
     (tmp_path / job["id"] / "transcript.json").write_text('{"segments": []}', encoding="utf-8")
     jobs._cli = lambda *a: pytest.fail("must not run again")
     jobs._transcribe(job["id"])
