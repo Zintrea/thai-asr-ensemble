@@ -1,5 +1,6 @@
 """Command line.
 
+  python -m thai_asr_ensemble web
   python -m thai_asr_ensemble run AUDIO --out OUT [--llm-url URL --llm-model NAME]
   python -m thai_asr_ensemble prepare AUDIO --out WORK
   python -m thai_asr_ensemble transcribe WORK --engines visai,openthai_offline,pathumma
@@ -110,6 +111,11 @@ def cmd_run(a) -> None:
         weights=a.weights, claude_export=a.claude_export, title=a.title))
 
 
+def cmd_web(a) -> None:
+    from .web import serve
+    serve(a.port, not a.no_browser)
+
+
 def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(prog="thai_asr_ensemble")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -148,6 +154,9 @@ def main(argv: list[str] | None = None) -> None:
     sp.add_argument("--max-len", type=float, default=28.0)
     sp.add_argument("--speakers", action="store_true", help="label who is speaking")
     add_combine_opts(sp); sp.set_defaults(fn=cmd_run)
+
+    sp = sub.add_parser("web", help="local web page"); sp.add_argument("--port", type=int, default=8765)
+    sp.add_argument("--no-browser", action="store_true"); sp.set_defaults(fn=cmd_web)
 
     a = p.parse_args(argv)
     a.fn(a)

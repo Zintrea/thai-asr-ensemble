@@ -50,7 +50,8 @@ def to_srt(results: list[dict], path: str) -> None:
 
 
 def to_docx(results: list[dict], path: str, title: str = "บทถอดเสียง",
-            show_yellow: bool = True, font: str = "TH SarabunPSK", size: int = 16) -> None:
+            show_yellow: bool = True, font: str = "TH SarabunPSK", size: int = 16,
+            summary: str = "") -> None:
     doc = Document()
     style = doc.styles["Normal"]
     style.font.name = font
@@ -65,6 +66,17 @@ def to_docx(results: list[dict], path: str, title: str = "บทถอดเส�
     szcs.set(qn("w:val"), str(size * 2))
 
     doc.add_heading(title, level=1)
+    if summary:
+        for line in summary.splitlines():
+            text = line.replace("**", "").strip()
+            if text.startswith("#"):
+                doc.add_heading(text.lstrip("# "), level=2)
+            elif text[:2] in ("- ", "* "):
+                deep = line[:1] in (" ", "\t")
+                doc.add_paragraph(text[2:].strip(), style="List Bullet 2" if deep else "List Bullet")
+            elif text:
+                doc.add_paragraph(text)
+        doc.add_heading("บทถอดเสียง", level=1)
     legend = doc.add_paragraph()
     legend.add_run("สีในเอกสาร: ")
     for label, key in (("โมเดลตรงกัน 2 ใน 3", "yellow"),

@@ -8,9 +8,12 @@ transcript time it came from, so a human can jump there and check it.
 from __future__ import annotations
 
 import json
+import urllib.error
 import urllib.request
 
 from .export import ts
+
+DEFAULT_MODEL = "gemma4:26b-32K"
 
 RULES = ("ใช้เฉพาะสิ่งที่อยู่ในข้อความที่ให้เท่านั้น ห้ามแต่งชื่อ ตัวเลข วันที่ หรือมติขึ้นเอง "
          "บทถอดมาจากเครื่องจึงมีคำผิดได้ จุดที่ไม่แน่ใจให้เขียนกำกับว่า (ไม่ชัดเจน) "
@@ -49,15 +52,29 @@ def split_parts(lines: list[str], max_chars: int = 6000) -> list[str]:
     return ["\n".join(p) for p in parts if p]
 
 
+def _post(url: str, path: str, body: dict, timeout: float) -> dict:
+    req = urllib.request.Request(url.rstrip("/") + path, json.dumps(body).encode("utf-8"),
+                                 {"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.load(resp)
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(f"Ollama: {e.read().decode('utf-8', 'replace')[:300]}") from e
+    except urllib.error.URLError as e:
+        raise RuntimeError(f"ติดต่อ Ollama ไม่ได้ ({e.reason}) เปิดโปรแกรม Ollama แล้วลองใหม่") from e
+
+
+def unload(model: str, url: str = "http://localhost:11434") -> None:
+    """Free the GPU now: Ollama keeps a model loaded for minutes and the next ASR run needs the memory."""
+    _post(url, "/api/generate", {"model": model, "keep_alive": 0}, 60)
+
+
 def ollama_chat(system: str, user: str, model: str, url: str = "http://localhost:11434",
                 num_ctx: int = 32768, timeout: float = 1200) -> str:
     body = {"model": model, "stream": False, "think": False, "keep_alive": "5m",
             "options": {"num_ctx": num_ctx, "temperature": 0, "num_predict": 6000},
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}
-    req = urllib.request.Request(url.rstrip("/") + "/api/chat", json.dumps(body).encode("utf-8"),
-                                 {"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        data = json.load(resp)
+    data = _post(url, "/api/chat", body, timeout)
     text = data["message"]["content"].strip()
     if not text or data.get("done_reason") == "length":
         raise RuntimeError(f"{model}: summary was empty or cut off ({data.get('done_reason')})")

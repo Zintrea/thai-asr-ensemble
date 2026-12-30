@@ -13,3 +13,4 @@ __pycache__/
 .venv-visai/
 .pytest_cache/
 samples/
+jobs/

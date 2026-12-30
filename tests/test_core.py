@@ -288,6 +288,16 @@ def test_visai_redoes_only_looping_clips_in_ctc_mode():
     assert calls == [(["a.wav", "b.wav"], "decoder"), (["b.wav"], "ctc")]
 
 
+def test_visai_splits_long_recordings_to_fit_the_windows_command_line():
+    from thai_asr_ensemble.engines.visai import Visai
+    calls = []
+    e = Visai()
+    e._run = lambda paths, mode: calls.append(len(paths)) or [f"ข้อความ {p}" for p in paths]
+    clips = [f"{i}.wav" for i in range(250)]
+    assert e.transcribe(clips) == [f"ข้อความ {p}" for p in clips]
+    assert calls == [100, 100, 50]
+
+
 def test_llm_request_turns_off_thinking(monkeypatch):
     import io
     import urllib.request
@@ -364,3 +374,80 @@ def test_cut_off_summary_is_an_error(monkeypatch):
     monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: io.BytesIO(json.dumps(reply).encode()))
     with pytest.raises(RuntimeError):
         ollama_chat("s", "u", "m")
+
+
+# ---------- web ----------
+
+def _result():
+    r = combine_segment(Segment(7, 0, 5, {"visai": "ใช้คลาวด์นะ", "openthai": "ใช้คราวนะ", "typhoon": "ใช้เซิร์ฟนะ"},
+                                "ผู้พูด 1"), ORDER)
+    assert r["spans"] and r["spans"][0]["needs_human"]
+    return r
+
+
+def test_edit_one_word_keeps_the_rest_and_settles_the_span():
+    from thai_asr_ensemble.web import accuracy, edit
+    r = _result()
+    voted = r["text"]
+    k = next(i for i, p in enumerate(r["pieces"]) if p["span"] == 0)
+    edit([r], {"seg": 7, "piece": k, "text": "Cloud"})
+    assert "Cloud" in r["text"] and r["text"].startswith("ใช้") and not review_items([r])
+    assert r["voted"] == voted and accuracy([r]) is None
+    edit([r], {"seg": 7, "checked": True})
+    a = accuracy([r])
+    assert a["seconds"] == 5 and a["cer"]["โหวต"] > 0
+    edit([r], {"rename": "ผู้พูด 1", "to": "พี่เอ"})
+    assert r["speaker"] == "พี่เอ"
+    with pytest.raises(ValueError):
+        edit([r], {"rename": "พี่เอ", "to": " "})
+
+
+def test_web_server(tmp_path):
+    import http.client
+    import threading
+    from thai_asr_ensemble.web import make_server
+    server = make_server(tmp_path, 0)           # the worker is not started: jobs stay queued
+    port = server.server_address[1]
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+
+    def call(method, path, body=None, **headers):
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        c.request(method, path, body, {k.replace("_", "-"): v for k, v in headers.items()})
+        res = c.getresponse()
+        return res.status, res.read(), res
+    try:
+        assert call("GET", "/")[0] == 200
+        assert call("GET", "/api/jobs", Host="evil.example")[0] == 403
+        assert call("POST", "/api/jobs?name=a.m4a", b"x")[0] == 403                     # no page header
+        assert call("POST", "/api/jobs?name=a.exe", b"x", X_Transcript="1")[0] == 400
+        status, body, _ = call("POST", "/api/jobs?name=a.m4a&speakers=1", b"abc", X_Transcript="1")
+        job = json.loads(body)
+        assert status == 200 and Path(job["source"]).read_bytes() == b"abc" and job["speakers"]
+        d = tmp_path / job["id"]
+        (d / "work").mkdir()
+        (d / "work" / "audio16k.wav").write_bytes(bytes(range(100)))
+        status, body, res = call("GET", f"/api/jobs/{job['id']}/audio", Range="bytes=10-19")
+        assert status == 206 and body == bytes(range(10, 20)) and res.getheader("Content-Range") == "bytes 10-19/100"
+        (d / "transcript.json").write_text(json.dumps({"segments": [_result()]}), encoding="utf-8")
+        (d / "summary.md").write_text("## สรุปย่อ\n* **ข้อ** หนึ่ง [00:00:00]", encoding="utf-8")
+        status, body, _ = call("POST", f"/api/jobs/{job['id']}/edit",
+                               json.dumps({"seg": 7, "text": "แก้แล้ว <b>"}), X_Transcript="1")
+        assert status == 200 and json.loads(body)["segments"][0]["text"] == "แก้แล้ว <b>"
+        assert "แก้แล้ว" in call("GET", f"/api/jobs/{job['id']}/srt")[1].decode("utf-8")
+        (tmp_path / "x.docx").write_bytes(call("GET", f"/api/jobs/{job['id']}/docx")[1])
+        with zipfile.ZipFile(tmp_path / "x.docx") as z:
+            assert "ข้อ หนึ่ง" in z.read("word/document.xml").decode("utf-8")
+        assert call("GET", "/api/jobs/..%2f..%2fx/docx")[0] == 404
+        assert call("POST", f"/api/jobs/{job['id']}/retry", b"{}", X_Transcript="1")[0] == 400     # already queued
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_interrupted_job_never_overwrites_corrections(tmp_path):
+    from thai_asr_ensemble.web import Jobs
+    jobs = Jobs(tmp_path)
+    job = jobs.add(jobs.new_id(), "t", tmp_path / "gone.m4a", "meeting", True)
+    (tmp_path / job["id"] / "transcript.json").write_text('{"segments": []}', encoding="utf-8")
+    jobs._cli = lambda *a: pytest.fail("must not run again")
+    jobs._transcribe(job["id"])

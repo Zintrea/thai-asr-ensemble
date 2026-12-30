@@ -28,6 +28,7 @@ ROOT = Path(__file__).resolve().parents[2]
 VENV_PYTHON = ROOT / ".venv-visai" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 MODEL_REPO = "VISAI-AI/visai-openspeech-offline-flash-preview"
 MODEL_REVISION = "3305a4c99d3a6d33aa0a28a1faa88b3fd78959f5"
+MAX_CLIPS = 100     # clip paths go on the command line, and Windows allows 32,767 characters
 
 
 def has_loop(text: str, min_units: int = 4, min_repeats: int = 3) -> bool:
@@ -73,10 +74,14 @@ class Visai(Engine):
         return [by_input[p] for p in paths]   # KeyError if a clip is missing: never drop text silently
 
     def transcribe(self, wav_paths: list[str]) -> list[str]:
-        texts = self._run(wav_paths, "decoder")
+        texts = []
+        for i in range(0, len(wav_paths), MAX_CLIPS):
+            texts += self._run(wav_paths[i:i + MAX_CLIPS], "decoder")
         loops = [i for i, t in enumerate(texts) if has_loop(t)]
         if loops:
             print(f"visai: {len(loops)} clip(s) repeat themselves, redoing them in ctc mode", flush=True)
-            for i, t in zip(loops, self._run([wav_paths[i] for i in loops], "ctc")):
-                texts[i] = t
+            for k in range(0, len(loops), MAX_CLIPS):
+                part = loops[k:k + MAX_CLIPS]
+                for i, t in zip(part, self._run([wav_paths[i] for i in part], "ctc")):
+                    texts[i] = t
         return texts

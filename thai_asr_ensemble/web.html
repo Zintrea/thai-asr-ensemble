@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ถอดเสียงประชุม</title>
+<link rel="icon" href="data:,">
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#f4f6f5, #141817); --panel: light-dark(#fff, #1c2220); --ink: light-dark(#1b2421, #e6ebe8);
+  --dim: light-dark(#5a6762, #9aa8a2); --line: light-dark(#d9dfdc, #303936); --accent: light-dark(#0b6b57, #5cc9ae);
+  --on-accent: light-dark(#fff, #0d1f1a); --now: light-dark(#e3f1ec, #20342e);
+  --ask: light-dark(#ffd9dd, #6b2833); --maybe: light-dark(#b98a00, #d9b23f); --bad: light-dark(#a3182c, #ff9aa8);
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.65 "Sarabun", "Leelawadee UI", "Noto Sans Thai", sans-serif; }
+button, select, input, textarea { font: inherit; color: inherit; }
+button, .btn { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 4px 12px; cursor: pointer; text-decoration: none; color: inherit; display: inline-block; }
+button:hover, .btn:hover { border-color: var(--accent); }
+button.main { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+button:disabled { opacity: .5; cursor: default; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+select, input[type=text], textarea { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; }
+h1 { font-size: 1.35rem; margin: 0; } h2 { font-size: 1.05rem; margin: 1.1em 0 .3em; }
+.dim { color: var(--dim); font-size: .9rem; } .bad { color: var(--bad); }
+.wrap { max-width: 1400px; margin: 0 auto; padding: 20px 20px 110px; }
+.row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
+#home { max-width: 820px; margin: 0 auto; display: grid; gap: 20px; }
+#drop { border: 2px dashed var(--line); text-align: center; padding: 28px 16px; }
+#drop.over { border-color: var(--accent); background: var(--now); }
+.list { list-style: none; margin: 0; padding: 0; }
+.list li { display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 9px 0; border-top: 1px solid var(--line); }
+.list li:first-child { border-top: 0; }
+.list .name { overflow-wrap: anywhere; }
+.link { background: none; border: 0; padding: 0; color: var(--accent); text-align: left; text-decoration: underline; text-underline-offset: 3px; }
+#job { display: grid; grid-template-columns: minmax(0, 3fr) minmax(300px, 2fr); gap: 20px; align-items: start; }
+#job > header { grid-column: 1 / -1; display: grid; gap: 10px; }
+#side { position: sticky; top: 16px; max-height: calc(100vh - 130px); overflow: auto; }
+@media (max-width: 900px) { #job { grid-template-columns: minmax(0, 1fr); } #side { position: static; max-height: none; } }
+.seg { display: grid; grid-template-columns: 74px minmax(0, 1fr) auto; gap: 4px 12px; padding: 10px 8px; border-radius: 8px; scroll-margin: 20px 0 120px; }
+@media (max-width: 560px) { .seg { grid-template-columns: 74px minmax(0, 1fr); } .seg > :last-child { grid-column: 2; } }
+.seg.now { background: var(--now); }
+.seg .who { grid-column: 2 / -1; font-weight: 600; font-size: .92rem; }
+.time { font-variant-numeric: tabular-nums; color: var(--accent); background: none; border: 0; padding: 0; align-self: start; }
+.text { overflow-wrap: anywhere; }
+.ask { background: var(--ask); border: 0; border-radius: 4px; padding: 0 4px; min-width: 1.4em; }
+.maybe { text-decoration: underline dotted var(--maybe); text-underline-offset: 4px; }
+body.plain .maybe { text-decoration: none; }
+.tools { display: flex; gap: 6px; align-items: start; font-size: .85rem; } .tools button { padding: 1px 8px; }
+textarea { width: 100%; min-height: 6em; } #sumEdit { min-height: 50vh; }
+#pop { position: absolute; z-index: 5; background: var(--panel); border: 1px solid var(--accent); border-radius: 8px; padding: 10px; display: grid; gap: 6px; width: 280px; box-shadow: 0 6px 24px #0004; }
+#pop[hidden] { display: none; } #pop button { text-align: left; }
+#bar { position: fixed; inset: auto 0 0; background: var(--panel); border-top: 1px solid var(--line); padding: 10px 20px; }
+#bar .row { max-width: 1360px; margin: auto; flex-wrap: nowrap; } #bar audio { flex: 1; min-width: 0; height: 40px; }
+#summary ul { padding-left: 1.2em; margin: .2em 0; } #msg { position: fixed; bottom: 90px; left: 50%; transform: translateX(-50%); z-index: 9; }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <main id="home">
+    <h1>ถอดเสียงประชุม</h1>
+    <section class="panel" id="drop">
+      <p style="margin-top:0">ลากไฟล์เสียงมาวางที่นี่ หรือ</p>
+      <input type="file" id="file" accept="audio/*,video/*,.m4a,.mp3,.wav,.mp4,.aac,.ogg,.flac,.webm,.mov,.mkv" hidden>
+      <button class="main" id="pick">เลือกไฟล์</button>
+      <div class="row" style="justify-content:center;margin-top:16px">
+        <label>ชนิด <select id="kind"><option value="meeting">ประชุม</option><option value="lecture">เรียนหรือบรรยาย</option></select></label>
+        <label><input type="checkbox" id="speakers" checked> แยกผู้พูด</label>
+      </div>
+      <p class="dim" id="up" role="status" style="margin-bottom:0">เสียงและข้อความอยู่ในเครื่องนี้เท่านั้น</p>
+    </section>
+    <section class="panel"><h2 style="margin-top:0">งานทั้งหมด</h2><ul class="list" id="jobs"></ul></section>
+    <section class="panel" id="meetBox" hidden><h2 style="margin-top:0">ไฟล์ที่อัดด้วย Meetily</h2><ul class="list" id="meet"></ul></section>
+  </main>
+  <main id="job" hidden>
+    <header>
+      <div class="row"><button id="back">กลับ</button><h1 id="title" style="overflow-wrap:anywhere"></h1></div>
+      <div class="row"><span id="state" role="status"></span><button id="retry" hidden>ลองใหม่</button></div>
+      <div class="row" id="acts" hidden>
+        <a class="btn" id="docx">โหลด Word</a><a class="btn" id="srt">โหลด SRT</a>
+        <button id="next">จุดที่ต้องฟังถัดไป</button>
+        <label><input type="checkbox" id="showMaybe" checked> ขีดใต้คำที่โมเดลไม่ตรงกัน</label>
+      </div>
+      <div class="dim" id="acc"></div>
+    </header>
+    <section class="panel" id="segs"></section>
+    <aside class="panel" id="side" hidden>
+      <div class="row" style="justify-content:space-between"><h2 style="margin:0">สรุป</h2>
+        <span class="row"><button id="sumBtn">แก้</button><button id="sumAgain">สรุปใหม่</button></span></div>
+      <p class="dim">สรุปโดย AI ในเครื่อง กดเวลาเพื่อฟังและตรวจก่อนนำไปใช้</p>
+      <div id="summary"></div><textarea id="sumEdit" aria-label="แก้สรุป" hidden></textarea>
+    </aside>
+  </main>
+</div>
+<div id="bar" hidden><div class="row"><audio id="player" controls preload="metadata"></audio>
+  <label>เร็ว <select id="rate"><option>0.75</option><option selected>1</option><option>1.25</option><option>1.5</option><option>2</option></select></label></div></div>
+<div id="pop" role="dialog" aria-label="เลือกคำที่ถูก" hidden></div>
+<div id="msg" class="panel bad" role="alert" hidden></div>
+<script>
+const $ = id => document.getElementById(id), player = $('player')
+let cur = null, data = null, timer = 0
+const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e }
+const clock = s => [s / 3600, s / 60 % 60, s % 60].map(x => String(Math.floor(x)).padStart(2, '0')).join(':')
+function fail(e) { $('msg').textContent = e.message; $('msg').hidden = false; setTimeout(() => $('msg').hidden = true, 7000) }
+async function api(path, body) {
+  const r = await fetch('/api/jobs' + path, body === undefined ? {} : { method: 'POST', headers: { 'X-Transcript': '1' }, body: JSON.stringify(body) })
+    .catch(() => { throw Error('ติดต่อโปรแกรมไม่ได้ ตรวจว่าหน้าต่างโปรแกรมยังเปิดอยู่') })
+  const j = await r.json(); if (!r.ok) throw Error(j.error); return j
+}
+const post = (what, body) => api(`/${cur}/${what}`, body)
+const stateText = j => ({ queued: 'รอคิว', running: j.stage || 'กำลังเริ่ม', done: 'เสร็จแล้ว', error: 'ไม่สำเร็จ' })[j.status]
+
+// ---- home ----
+async function home() {
+  const { jobs, meetily } = await api('')
+  $('jobs').replaceChildren(...jobs.map(j => el('li', {},
+    el('span', { className: 'name' }, el('button', { className: 'link', textContent: j.title, onclick: () => location.hash = j.id }), el('div', { className: 'dim', textContent: j.created })),
+    el('span', { className: j.status === 'error' ? 'bad' : 'dim', textContent: stateText(j) }))))
+  if (!jobs.length) $('jobs').append(el('li', { className: 'dim', textContent: 'ยังไม่มีงาน เพิ่มไฟล์แรกได้จากด้านบน' }))
+  $('meetBox').hidden = !meetily.length
+  $('meet').replaceChildren(...meetily.map(m => el('li', {},
+    el('span', { className: 'name' }, m.folder, el('div', { className: 'dim', textContent: `${m.date}, ${(m.size / 1e6).toFixed(1)} MB` })),
+    el('button', { textContent: 'ถอดเสียง', onclick: e => { e.target.disabled = true; add({ meetily: m.folder }).catch(fail) } }))))
+}
+async function add(what, file) {
+  const q = new URLSearchParams({ ...what, kind: $('kind').value, speakers: $('speakers').checked ? 1 : 0 })
+  const j = await new Promise((ok, no) => {
+    const x = new XMLHttpRequest(); x.open('POST', '/api/jobs?' + q); x.setRequestHeader('X-Transcript', '1')
+    x.upload.onprogress = e => $('up').textContent = `กำลังเพิ่มไฟล์ ${Math.round(100 * e.loaded / e.total)}%`
+    x.onload = () => { const r = JSON.parse(x.responseText); x.status === 200 ? ok(r) : no(Error(r.error)) }
+    x.onerror = () => no(Error('เพิ่มไฟล์ไม่สำเร็จ ตรวจว่าเป็นไฟล์เสียงหรือวิดีโอ')); x.send(file)
+  }).finally(() => $('up').textContent = 'เสียงและข้อความอยู่ในเครื่องนี้เท่านั้น')
+  location.hash = j.id
+}
+$('pick').onclick = () => $('file').click()
+$('file').onchange = e => { const f = e.target.files[0]; if (f) add({ name: f.name }, f).catch(fail); e.target.value = '' }
+addEventListener('dragover', e => { e.preventDefault(); $('drop').classList.add('over') })
+addEventListener('dragleave', e => { if (!e.relatedTarget) $('drop').classList.remove('over') })
+addEventListener('drop', e => { e.preventDefault(); $('drop').classList.remove('over'); const f = e.dataTransfer.files[0]; if (f && !cur) add({ name: f.name }, f).catch(fail) })
+
+// ---- one recording ----
+function play(t) { player.currentTime = t; player.play().catch(() => {}) }
+function segment(s) {
+  const text = el('div', { className: 'text' })
+  s.pieces.forEach((p, k) => {
+    if (k && /[A-Za-z0-9]$/.test(s.pieces[k - 1].text) || k && /^[A-Za-z0-9]/.test(p.text)) text.append(' ')
+    if (p.level === 'human') text.append(el('button', { className: 'ask', textContent: p.text || '?', title: 'โมเดลไม่ตรงกัน กดเพื่อเลือก', onclick: e => choose(e.target, s, k) }))
+    else text.append(p.level === 'yellow' ? el('span', { className: 'maybe', textContent: p.text }) : p.text)
+  })
+  const box = el('div', { className: 'seg', id: 's' + s.id },
+    el('button', { className: 'time', textContent: clock(s.start), title: 'ฟังช่วงนี้', onclick: () => play(s.start) }), text,
+    el('div', { className: 'tools' },
+      el('button', { textContent: 'แก้', onclick: () => editSeg(s, text) }),
+      el('label', { title: 'ฟังแล้วและข้อความถูกต้อง' }, el('input', { type: 'checkbox', checked: s.checked, onchange: e => save({ seg: s.id, checked: e.target.checked }) }), ' ตรวจแล้ว')))
+  return box
+}
+function draw() {
+  let last
+  $('segs').replaceChildren(...data.segments.flatMap(s => {
+    const b = segment(s)
+    if (s.speaker && s.speaker !== last) b.prepend(el('span'), el('div', { className: 'who' }, el('button', { className: 'link', textContent: s.speaker, title: 'เปลี่ยนชื่อผู้พูด', onclick: e => who(e.target, s) })))
+    last = s.speaker; return [b]
+  }))
+  const ask = document.querySelectorAll('.ask').length, a = data.accuracy
+  $('next').disabled = !ask; $('next').textContent = ask ? `จุดที่ต้องฟังถัดไป (${ask})` : 'ไม่มีจุดที่ต้องฟังแล้ว'
+  $('acc').textContent = a ? `ตรวจแล้ว ${(a.seconds / 60).toFixed(1)} นาที ตัวอักษรผิดก่อนแก้: ` + Object.entries(a.cer).map(([k, v]) => `${k} ${v}%`).join(', ')
+    : 'ติ๊ก ตรวจแล้ว ในช่วงที่ฟังและแก้จนถูก เพื่อดูว่าระบบถอดผิดจริงกี่เปอร์เซ็นต์'
+}
+async function save(change) { try { data = await post('edit', change); const y = scrollY; draw(); scrollTo(0, y) } catch (e) { fail(e) } }
+function editSeg(s, text) {
+  play(s.start)
+  const t = el('textarea', { value: s.text, ariaLabel: 'แก้ข้อความ' })
+  text.replaceChildren(t, el('div', { className: 'row' }, el('button', { className: 'main', textContent: 'บันทึก', onclick: () => save({ seg: s.id, text: t.value }) }), el('button', { textContent: 'ยกเลิก', onclick: draw })))
+  t.focus()
+}
+function popup(at, ...kids) {
+  const r = at.getBoundingClientRect(), p = $('pop'); p.replaceChildren(...kids); p.hidden = false
+  p.style.left = Math.max(8, Math.min(r.left, innerWidth - 296)) + scrollX + 'px'; p.style.top = r.bottom + scrollY + 6 + 'px'
+  p.querySelector('button, input').focus()
+}
+const closePop = () => $('pop').hidden = true
+function form(value, label, done) {
+  const i = el('input', { type: 'text', value, ariaLabel: label, placeholder: label })
+  return el('form', { className: 'row', onsubmit: e => { e.preventDefault(); closePop(); done(i.value) } }, i, el('button', { textContent: 'บันทึก' }))
+}
+function choose(at, s, k) {
+  play(s.start)
+  const pick = text => { closePop(); save({ seg: s.id, piece: k, text }) }
+  popup(at, ...s.pieces[k].options.map(o => el('button', { textContent: o || '(ไม่มีคำนี้)', onclick: () => pick(o) })), form('', 'พิมพ์คำที่ถูก', pick))
+}
+function who(at, s) {
+  popup(at, el('span', { textContent: 'เปลี่ยนชื่อทั้งไฟล์' }), form(s.speaker, 'ชื่อผู้พูด', to => save({ rename: s.speaker, to })),
+    el('span', { textContent: 'แก้เฉพาะช่วงนี้' }), form(s.speaker, 'ชื่อผู้พูดช่วงนี้', speaker => save({ seg: s.id, speaker })))
+}
+addEventListener('mousedown', e => { if (!$('pop').contains(e.target)) closePop() })
+addEventListener('keydown', e => { if (e.key === 'Escape') closePop() })
+function inline(text) {
+  return text.replaceAll('**', '').split(/(\d{1,2}:\d{2}:\d{2})/).map((p, k) => {
+    if (k % 2 === 0) return p
+    const [h, m, s] = p.split(':').map(Number); return el('button', { className: 'time', textContent: p, onclick: () => play(h * 3600 + m * 60 + s) })
+  })
+}
+function drawSummary() {
+  const out = []; let ul
+  for (const line of data.summary.split('\n')) {
+    const t = line.trim(), b = /^[-*] +(.*)/.exec(t)
+    if (b) { if (!ul) out.push(ul = el('ul')); ul.append(el('li', {}, ...inline(b[1]))) }
+    else if (t) { ul = null; out.push(el(t[0] === '#' ? 'h2' : 'p', {}, ...inline(t.replace(/^#+ */, '')))) }
+  }
+  $('summary').replaceChildren(...out)
+}
+async function openJob() {
+  const id = cur, d = await api('/' + id).catch(e => { fail(e); location.hash = '' }); if (!d || id !== cur) return
+  const first = !data, j = d.job, busy = j.status === 'queued' || j.status === 'running'
+  const hadText = data?.segments.length; data = first || !hadText ? d : { ...data, job: j, summary: d.summary }
+  $('title').textContent = document.title = j.title
+  $('state').textContent = stateText(j) + (j.error ? ': ' + j.error : ''); $('state').className = j.status === 'error' ? 'bad' : 'dim'
+  $('retry').hidden = j.status !== 'error'; $('sumAgain').disabled = busy
+  const ready = data.segments.length > 0; $('acts').hidden = $('segs').hidden = $('bar').hidden = !ready
+  if (ready && !hadText) { draw(); player.src = `/api/jobs/${id}/audio`; $('docx').href = `/api/jobs/${id}/docx`; $('srt').href = `/api/jobs/${id}/srt` }
+  $('side').hidden = !data.summary; if ($('sumEdit').hidden) drawSummary()
+  if (busy) timer = setTimeout(openJob, 2000)
+}
+$('retry').onclick = () => post('retry', {}).then(openJob).catch(fail)
+$('sumAgain').onclick = () => { if (confirm('สรุปใหม่จากบทถอดที่แก้แล้ว? สรุปเดิมจะถูกแทนที่')) post('summarize', {}).then(openJob).catch(fail) }
+$('sumBtn').onclick = async () => {
+  const t = $('sumEdit')
+  if (t.hidden) { t.value = data.summary } else { try { await post('summary', { text: t.value }) } catch (e) { return fail(e) } data.summary = t.value; drawSummary() }
+  t.hidden = !t.hidden; $('summary').hidden = !t.hidden; $('sumBtn').textContent = t.hidden ? 'แก้' : 'บันทึก'
+}
+$('showMaybe').onchange = e => document.body.classList.toggle('plain', !e.target.checked)
+$('rate').onchange = e => player.playbackRate = +e.target.value
+$('back').onclick = () => location.hash = ''
+$('next').onclick = () => {
+  const all = [...document.querySelectorAll('.ask')], from = $('next').at
+  const n = all[(all.indexOf(from) + 1) % all.length]; $('next').at = n; n.scrollIntoView({ block: 'center' }); n.focus({ preventScroll: true }); n.click()
+}
+player.ontimeupdate = () => {
+  const s = data?.segments.find(s => player.currentTime < s.end); document.querySelector('.now')?.classList.remove('now')
+  if (s && !player.paused) $('s' + s.id)?.classList.add('now')
+}
+function route() {
+  clearTimeout(timer); closePop(); player.pause(); player.removeAttribute('src'); data = null; cur = location.hash.slice(1) || null
+  $('home').hidden = !!cur; $('job').hidden = !cur; $('bar').hidden = true; $('segs').replaceChildren(); $('side').hidden = $('acts').hidden = $('segs').hidden = true
+  $('sumEdit').hidden = true; $('summary').hidden = false; $('sumBtn').textContent = 'แก้'; $('acc').textContent = ''; $('title').textContent = ''; $('state').textContent = ''
+  if (cur) openJob(); else { document.title = 'ถอดเสียงประชุม'; const loop = () => { home().catch(fail); timer = setTimeout(loop, 4000) }; loop() }
+}
+addEventListener('hashchange', route); route()
+</script>
+</body>
+</html>
